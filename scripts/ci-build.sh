@@ -156,14 +156,23 @@ stage_source() {
   fi
   # NoSIGILL WebKit patch: the AOT LLInt countBits macro takes `popcntq`
   # on x86_64 (fine at upstream's Nehalem floor, SIGILL on SSE2-only CPUs);
-  # patch it to the SWAR sequence. Guarded so a cached (already patched)
-  # checkout is left alone.
+  # patch it to the SWAR sequence. The offlineasm parser rejects non-ASCII
+  # bytes in .asm files, so the patch (and this file) must stay ASCII-only.
   local aot_asm="$WORK/webkit/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm"
-  if grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
+  if grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
+    log "WebKit already patched (cached checkout)"
+  elif grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
     log "apply the NoSIGILL WebKit patch (AOT countBits: SWAR instead of popcnt)"
     patch -d "$WORK/webkit" -p1 --quiet < "$REPO/patches/0002-webkit-aot-swar-countbits.patch"
   else
-    log "WebKit already patched (cached checkout)"
+    log "WebKit cache holds an unrecognized state — re-cloning from scratch"
+    rm -rf "$WORK/webkit"
+    git clone --depth 1 --branch "$webkit_version" "$WEBKIT_REPO.git" "$WORK/webkit"
+    rm -rf "$WORK/webkit/.git"
+    patch -d "$WORK/webkit" -p1 --quiet < "$REPO/patches/0002-webkit-aot-swar-countbits.patch"
+  fi
+  if LC_ALL=C grep -q '[^ -~]' "$aot_asm"; then
+    die "patched LowLevelInterpreterAOT.asm contains non-ASCII bytes"
   fi
   df_h
 }
