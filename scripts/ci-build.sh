@@ -145,10 +145,10 @@ stage_source() {
   echo "$webkit_version" > "$WORK/webkit-version.txt"
   log "WebKit source: $webkit_version (local build — the prebuilt libraries are compiled at the Nehalem floor)"
   if [ ! -d "$WORK/webkit/Source/WTF" ]; then
-    curl -fsSL -o /tmp/webkit.tar.gz "$WEBKIT_REPO/archive/$webkit_version.tar.gz"
-    mkdir -p "$WORK/webkit"
-    tar xzf /tmp/webkit.tar.gz -C "$WORK/webkit" --strip-components=1
-    rm -f /tmp/webkit.tar.gz
+    log "clone WebKit source (the repo is too large for GitHub's archive endpoints)"
+    rm -rf "$WORK/webkit"
+    git clone --depth 1 --branch "$webkit_version" "$WEBKIT_REPO.git" "$WORK/webkit"
+    rm -rf "$WORK/webkit/.git"
   fi
   df_h
 }
