@@ -1,0 +1,5 @@
+.nosigill/
+.verify/
+artifact/
+*.log
+__pycache__/

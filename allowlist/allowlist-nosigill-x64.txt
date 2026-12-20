@@ -1,0 +1,12 @@
+# NoSIGILL overlay allowlist for x86-64 (SSE2 floor) builds.
+#
+# These entries are added ON TOP of bun's own
+# scripts/verify-baseline-static/allowlist-x64.txt when the checker runs.
+#
+# Every entry must be a symbol whose post-floor instructions are behind a
+# CPUID runtime gate (the code never executes them on a CPU that lacks the
+# feature). Add an entry ONLY with a comment naming the gate.
+#
+# Format:
+#   SYMBOL [FEAT, FEAT, ...]
+# (see scripts/verify-baseline-static/src/main.rs in oven-sh/bun)

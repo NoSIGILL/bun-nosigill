@@ -1,0 +1,118 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      bun_ref:
+        description: "oven-sh/bun ref (tag or branch)"
+        required: true
+        default: "bun-v1.5.0"
+      release_tag:
+        description: "Release tag to publish after verification passes (e.g. bun-v1.5.0-nosigill.1). Empty = build + verify only."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  BUN_REF: ${{ github.event.inputs.bun_ref || 'bun-v1.5.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.release_tag || '' }}
+
+jobs:
+  build:
+    name: "build (ubuntu:20.04, x86-64 SSE2 floor)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    container:
+      image: ubuntu:20.04
+    env:
+      BUILD_JOBS: "4"
+    steps:
+      # actions/checkout runs inside the container and needs git there first
+      - name: git for checkout
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null
+
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: WebKit source cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/webkit
+          key: webkit-${{ env.BUN_REF }}
+          restore-keys: |
+            webkit-${{ env.BUN_REF }}-
+            webkit-
+
+      - name: ccache cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/ccache
+          key: ccache-${{ env.BUN_REF }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ env.BUN_REF }}-
+            ccache-
+
+      - name: Toolchain (LLVM 23.1.1, gcc-13, rustup, bun)
+        run: bash scripts/ci-build.sh toolchain
+
+      - name: Sources (bun @ ${{ env.BUN_REF }} + pinned WebKit)
+        run: bash scripts/ci-build.sh source
+
+      - name: ICU (static, -march=x86-64)
+        run: bash scripts/ci-build.sh icu
+
+      - name: Build bun (release-local, SSE2 floor)
+        run: bash scripts/ci-build.sh build
+
+      - name: Static ISA scan (SSE2 floor)
+        run: bash scripts/ci-build.sh scan
+
+      - name: Stage artifacts
+        run: bash scripts/ci-build.sh stage
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-nosigill-build
+          if-no-files-found: error
+          path: |
+            .nosigill/out/bun
+            .nosigill/out/verify-baseline-static
+            .nosigill/out/static-scan.log
+            .nosigill/out/bun-commit.txt
+            .nosigill/out/webkit-version.txt
+            .nosigill/out/glibc-floor.txt
+            .nosigill/out/glibc-symbols.txt
+            .nosigill/out/binary-info.txt
+
+  verify:
+    name: "verify (SSE2 emulation, capstone cross-check, release)"
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Install qemu-user and tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-user binutils file python3-pip >/dev/null
+          pip install --quiet capstone pyelftools
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-nosigill-build
+          path: artifact
+
+      - name: Verify and release
+        run: bash scripts/ci-verify.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

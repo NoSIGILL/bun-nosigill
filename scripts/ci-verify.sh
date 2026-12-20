@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# NoSIGILL — verification stage. Runs on a plain ubuntu-latest runner:
+#   1. Bun's own verification harness (scripts/verify-baseline.ts, patched to
+#      the SSE2 floor): static scan + running the binary under qemu-user with
+#      an SSE2-only CPU model (qemu64,-sse3,+cx16), incl. SIMD/compression
+#      fixtures and an ahead-of-time compiled program.
+#   2. Cross-check with the independent capstone scanner (tools/check_isa.py).
+#   3. Smoke tests under the same emulated CPU.
+#   4. If RELEASE_TAG is set: publish the GitHub release (binary + checksums
+#      + reports + the patch).
+set -euo pipefail
+
+REPO="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
+WORK="$REPO/.verify"
+BUN_REF="${BUN_REF:-bun-v1.5.0}"
+RELEASE_TAG="${RELEASE_TAG:-}"
+QEMU_CPU="qemu64,-sse3,+cx16"
+
+log() { printf '\n\033[1;34m== nosigill verify: %s ==\033[0m\n' "$*"; }
+die() { printf '\033[1;31mverify: %s\033[0m\n' "$*" >&2; exit 1; }
+
+ART="$REPO/artifact"
+BIN="$ART/bun"
+[ -f "$BIN" ] || die "artifact binary not found"
+chmod +x "$BIN"
+mkdir -p "$WORK"
+
+log "bun source @ $BUN_REF (harness + fixtures + license)"
+if [ ! -d "$WORK/bun/.git" ]; then
+  git clone --depth 1 --branch "$BUN_REF" https://github.com/oven-sh/bun.git "$WORK/bun"
+fi
+cd "$WORK/bun"
+git checkout -- .
+git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
+cat "$REPO/allowlist/allowlist-nosigill-x64.txt" \
+  >> scripts/verify-baseline-static/allowlist-x64.txt || true
+mkdir -p scripts/verify-baseline-static/target/release
+cp "$ART/verify-baseline-static" scripts/verify-baseline-static/target/release/
+chmod +x scripts/verify-baseline-static/target/release/verify-baseline-static
+
+log "bun (official build — runs the harness on this AVX-capable runner)"
+export PATH="$HOME/.bun/bin:$PATH"
+if ! command -v bun >/dev/null 2>&1; then
+  curl -fsSL https://bun.sh/install | bash >/dev/null
+fi
+bun --version
+
+log "1/3 — Bun's verification harness (static scan + emulated SSE2 runs)"
+bun scripts/verify-baseline.ts \
+  --binary "$BIN" --arch x64 --emulator "$(command -v qemu-x86_64)" \
+  2>&1 | tee "$WORK/verify-baseline.log"
+
+log "2/3 — independent capstone scanner (tools/check_isa.py)"
+python3 "$REPO/tools/check_isa.py" "$BIN" --allow XGETBV \
+  --json "$WORK/isa-report.json" 2>&1 | tee "$WORK/check-isa.log"
+
+log "3/3 — smoke tests under qemu ($QEMU_CPU)"
+qemu-x86_64 -cpu "$QEMU_CPU" "$BIN" --version
+printf 'console.log("NoSIGILL smoke:", 40 + 2);\n' > "$WORK/smoke.js"
+qemu-x86_64 -cpu "$QEMU_CPU" "$BIN" run "$WORK/smoke.js"
+qemu-x86_64 -cpu "$QEMU_CPU" "$BIN" -e 'console.log("eval ok:", typeof Bun)'
+
+VERSION_NATIVE=$("$BIN" --version)
+GLIBC=$(cat "$ART/glibc-floor.txt" 2>/dev/null || echo "?")
+log "binary version: $VERSION_NATIVE; glibc floor: GLIBC_$GLIBC"
+
+# ────────────────────────────── release ──────────────────────────────
+if [ -z "$RELEASE_TAG" ]; then
+  log "RELEASE_TAG not set — build + verify only, no release published"
+  exit 0
+fi
+
+log "publishing release $RELEASE_TAG"
+VER=$(echo "$BUN_REF" | sed -E 's/^bun-v?//')
+PKG="$WORK/pkg"
+mkdir -p "$PKG"
+cp "$BIN" "$PKG/bun"
+cp LICENSE.md "$PKG/"  # bun's MIT license
+cat > "$PKG/README-NOSIGILL.txt" <<EOF
+Bun $VER (NoSIGILL build) — Linux x86-64, instruction floor: x86-64 baseline (SSE2).
+
+Unofficial rebuild of Bun (https://bun.sh) by the NoSIGILL project
+(https://github.com/NoSIGILL) for pre-2008 x86-64 CPUs: no AVX/AVX2/AVX-512,
+no SSE4.2/SSE4.1/SSSE3/SSE3/POPCNT — verified instruction by instruction.
+
+Install:
+  unzip the archive, then:  sudo mv bun /usr/local/bin/  (or anywhere in \$PATH)
+  chmod +x bun && ./bun --version
+
+This build is not affiliated with or endorsed by Oven. Bun is MIT-licensed;
+see LICENSE.md in this archive. Source pins and the full build recipe:
+https://github.com/NoSIGILL/bun-nosigill
+EOF
+
+ASSET="bun-${VER}-nosigill-linux-x64-sse2.tar.gz"
+tar czf "$WORK/$ASSET" -C "$PKG" bun LICENSE.md README-NOSIGILL.txt
+(cd "$WORK" && sha256sum "$ASSET" > "$ASSET.sha256")
+
+{
+  echo "# Bun $VER — NoSIGILL (x86-64, SSE2)"
+  echo
+  echo "Неофициальная пересборка [Bun](https://github.com/oven-sh/bun) для **старых x86-64 процессоров** (Core 2, Phenom, Pentium D, K10 и т.п.): уровень инструкций опущен с официального Nehalem (SSE4.2, 2008) до исходного базового x86-64 (**SSE2**)."
+  echo
+  echo "- Исходник: oven-sh/bun @$BUN_REF ($(cat "$ART/bun-commit.txt" 2>/dev/null || echo -))"
+  echo "- WebKit (JavaScriptCore): oven-sh/WebKit @ $(cat "$ART/webkit-version.txt" 2>/dev/null || echo -), собран из исходников с \`-march=x86-64\`"
+  echo "- Версия бинаря: \`$VERSION_NATIVE\`; пол glibc: \`GLIBC_$GLIBC\` (полный список — в \`glibc-symbols.txt\`)"
+  echo "- Уровень инструкций: **x86-64 (SSE2) + CMPXCHG16B** — нет SSE3/SSSE3/SSE4.1/SSE4.2/POPCNT/AVX/AVX2/AVX-512/BMI/AES-NI"
+  echo
+  echo "## Верификация"
+  echo
+  echo "1. Статический скан всех инструкций (iced_x86, пол опущен до SSE2): \`\`\`$(grep -A2 '^SUMMARY' "$WORK/verify-baseline.log" 2>/dev/null | head -3 | tr '\n' ' ')\`\`\`"
+  echo "2. Запуск под qemu-user на модели \`$QEMU_CPU\` (SSE2-only CPU): тесты SIMD/compression fixtures + AoT-компиляция — прошли"
+  echo "3. Независимый сканер capstone (tools/check_isa.py): \`\`\`$(grep -E 'VIOLATIONS' "$WORK/check-isa.log" | head -1)\`\`\`"
+  echo
+  echo "Отчёты приложены к релизу; патч и рецепт сборки — в [репозитории](https://github.com/NoSIGILL/bun-nosigill)."
+  echo
+  echo "## Отличия от официального Bun"
+  echo
+  echo "- SIMD-пути SSE4.2/AVX2/AVX-512 отключены на уровне компиляции (остаётся диспетчеризация с CPUID-гейтами — на старом CPU выбираются SSE2-пути)."
+  echo "- Сборка без LTO — возможно небольшое замедление на некоторых workload."
+  echo "- Сборка не связана с Oven; обновления выходят по мере ручного запуска workflow."
+} > "$WORK/notes.md"
+
+gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+  --title "Bun $VER — NoSIGILL (x86-64, SSE2 floor)" \
+  --notes-file "$WORK/notes.md" \
+  "$WORK/$ASSET" \
+  "$WORK/$ASSET.sha256" \
+  "$WORK/isa-report.json" \
+  "$WORK/verify-baseline.log" \
+  "$WORK/check-isa.log" \
+  "$REPO/patches/0001-x86-64-sse2-floor.patch"
+
+log "release $RELEASE_TAG published"

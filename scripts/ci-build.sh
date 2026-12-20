@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# NoSIGILL — build stage for Bun with the x86-64 (SSE2) instruction floor.
+# Runs inside ubuntu:20.04 — the same base oven-sh builds its release CI on
+# (via its own CI images), so the glibc/toolchain baseline matches upstream.
+#
+# Stages (subcommands). All state lives under .nosigill/ so GitHub Actions
+# caches and re-runs work:
+#   toolchain  LLVM 23.1.1, gcc-13 (libstdc++ headers for clang), libicu70,
+#              rustup, bun
+#   source     clone oven-sh/bun at $BUN_REF, apply the NoSIGILL patch, fetch
+#              the pinned WebKit source (local WebKit build, see NOTICE.md)
+#   icu        static ICU rebuilt at -march=x86-64 (libicudata is pure data
+#              and comes from the pinned WebKit prebuilt)
+#   build      bun scripts/build.ts --profile=release-local
+#   scan       static ISA scan with the floored checker
+#   stage      collect artifacts into .nosigill/out
+set -euo pipefail
+
+REPO="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
+WORK="$REPO/.nosigill"
+BUN_REF="${BUN_REF:-bun-v1.5.0}"
+WEBKIT_REPO="https://github.com/oven-sh/WebKit"
+LLVM_VERSION="23.1.1"
+export DEBIAN_FRONTEND=noninteractive
+
+log() { printf '\n\033[1;34m== nosigill: %s ==\033[0m\n' "$*"; }
+die() { printf '\033[1;31mnosigill: %s\033[0m\n' "$*" >&2; exit 1; }
+df_h() { df -h / | tail -1; }
+
+stage_toolchain() {
+  log "apt dependencies"
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends \
+    curl ca-certificates xz-utils git python3 perl patch make pkg-config \
+    unzip file binutils ccache cmake >/dev/null
+  df_h
+
+  log "gcc-13 (clang needs GCC >= 11 libstdc++ headers on focal)"
+  local t=/tmp/gcc13
+  mkdir -p "$t"
+  curl -fsSL -o /tmp/gcc13.tar.gz \
+    "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz"
+  tar xzf /tmp/gcc13.tar.gz -C "$t"
+  local debs
+  debs=$(find "$t" -name '*.deb' | tr '\n' ' ')
+  if [ -n "${debs// /}" ]; then
+    # shellcheck disable=SC2086
+    dpkg -i $debs || apt-get -f install -y -qq
+  fi
+  if [ -d "$t/usr" ]; then cp -a "$t/usr/." /usr/; fi
+  rm -rf "$t" /tmp/gcc13.tar.gz
+  g++ --version | head -1 || true
+  find /usr/lib/gcc -name 'libatomic.a' | head -3 || true
+
+  log "libicu70 (LLVM's Linux release binaries are linked against it)"
+  curl -fsSL -o /tmp/libicu70.deb \
+    "http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb"
+  dpkg -i /tmp/libicu70.deb || apt-get -f install -y -qq
+  rm -f /tmp/libicu70.deb
+
+  log "LLVM ${LLVM_VERSION}"
+  curl -fsSL -o /tmp/llvm.tar.xz \
+    "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
+  mkdir -p /opt/llvm
+  tar xJf /tmp/llvm.tar.xz -C /opt/llvm --strip-components=1
+  rm -f /tmp/llvm.tar.xz
+  /opt/llvm/bin/clang --version | head -1
+  ln -sf /opt/llvm/bin/clang /usr/local/bin/clang
+  ln -sf /opt/llvm/bin/clang++ /usr/local/bin/clang++
+  ln -sf /opt/llvm/bin/clang /usr/local/bin/clang-23
+  ln -sf /opt/llvm/bin/clang++ /usr/local/bin/clang++-23
+  ln -sf /opt/llvm/bin/ld.lld /usr/local/bin/ld.lld
+  ln -sf /opt/llvm/bin/llvm-ar /usr/local/bin/llvm-ar
+
+  log "rustup (the pinned nightly is installed by the build itself)"
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
+  "$HOME/.cargo/bin/rustc" --version
+
+  log "bun (the build scripts are driven by bun)"
+  curl -fsSL https://bun.sh/install | bash >/dev/null
+  export PATH="$HOME/.bun/bin:$PATH"
+  bun --version
+  df_h
+}
+
+stage_source() {
+  if [ ! -d "$WORK/bun/.git" ]; then
+    log "clone oven-sh/bun @ $BUN_REF"
+    git clone --depth 1 --branch "$BUN_REF" https://github.com/oven-sh/bun.git "$WORK/bun"
+  fi
+  cd "$WORK/bun"
+  log "apply the NoSIGILL patch"
+  git checkout -- .
+  git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
+  git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
+
+  local webkit_version
+  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' scripts/build/deps/webkit.ts | head -1)
+  echo "$webkit_version" > "$WORK/webkit-version.txt"
+  log "WebKit source: $webkit_version (local build — the prebuilt libraries are compiled at the Nehalem floor)"
+  if [ ! -d "$WORK/webkit/Source/WTF" ]; then
+    curl -fsSL -o /tmp/webkit.tar.gz "$WEBKIT_REPO/archive/$webkit_version.tar.gz"
+    mkdir -p "$WORK/webkit"
+    tar xzf /tmp/webkit.tar.gz -C "$WORK/webkit" --strip-components=1
+    rm -f /tmp/webkit.tar.gz
+  fi
+  df_h
+}
+
+stage_icu() {
+  export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+  cd "$WORK/bun"
+  local out="$WORK/icu-build"
+  local root="$WORK/icu-root"
+  if [ -f "$root/lib/libicuuc.a" ] && [ -f "$root/lib/libicui18n.a" ] \
+     && [ -f "$root/lib/libicudata.a" ]; then
+    log "ICU already built"
+    return
+  fi
+
+  log "static ICU at -march=x86-64"
+  rm -rf "$out" "$root"
+  mkdir -p "$root/lib" "$root/include"
+  bash scripts/build/hardened-icu.sh "$WORK/webkit/icu" "$out" \
+    clang clang++ llvm-ar -march=x86-64 \
+    > "$WORK/icu-build.log" 2>&1 \
+    || { tail -40 "$WORK/icu-build.log"; die "ICU build failed"; }
+  cp "$out/lib/libicuuc.a" "$out/lib/libicui18n.a" "$root/lib/"
+
+  log "libicudata.a from the pinned WebKit prebuilt (data, not code)"
+  local webkit_version
+  webkit_version=$(cat "$WORK/webkit-version.txt")
+  curl -fsSL -o /tmp/wk.tar.gz \
+    "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-linux-amd64.tar.gz"
+  mkdir -p "$WORK/prebuilt"
+  tar xzf /tmp/wk.tar.gz -C "$WORK/prebuilt" --wildcards '*/lib/libicudata.a'
+  local data
+  data=$(find "$WORK/prebuilt" -name libicudata.a | head -1)
+  [ -n "$data" ] || die "libicudata.a not found in the prebuilt tarball"
+  cp "$data" "$root/lib/"
+  rm -f /tmp/wk.tar.gz
+  rm -rf "$WORK/prebuilt"
+
+  log "ICU headers from the built sources"
+  cp -r "$out/icu/source/common/unicode" "$root/include/"
+  cp -r "$out/icu/source/i18n/unicode" "$root/include/"
+  ls -la "$root/lib"
+}
+
+stage_build() {
+  export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+  export BUN_WEBKIT_PATH="$WORK/webkit"
+  export BUN_ICU_ROOT="$WORK/icu-root"
+  export CCACHE_DIR="$WORK/ccache"
+  mkdir -p "$CCACHE_DIR"
+  ccache -M 4G >/dev/null 2>&1 || true
+
+  cd "$WORK/bun"
+  # NoSIGILL overlay allowlist (entries reviewed as runtime-gated), on top of
+  # bun's own allowlist-x64.txt
+  cat "$REPO/allowlist/allowlist-nosigill-x64.txt" \
+    >> scripts/verify-baseline-static/allowlist-x64.txt || true
+
+  log "build bun (release-local, x86-64 SSE2 floor)"
+  df_h
+  bun scripts/build.ts --profile=release-local --baseline=on --canary=off \
+    -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -5
+  df_h
+
+  local bin
+  bin=$(find build -maxdepth 3 -type f -name bun -perm -u+x | head -1)
+  [ -n "$bin" ] || { find build -maxdepth 3 -type f | head -20; die "bun binary not found"; }
+  echo "$bin" > "$WORK/bun-path.txt"
+  log "built: $bin"
+  "$bin" --version
+}
+
+stage_scan() {
+  export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+  cd "$WORK/bun"
+  local bin
+  bin=$(cat "$WORK/bun-path.txt")
+
+  log "build the floored static checker (scripts/verify-baseline-static)"
+  cargo build --release --manifest-path scripts/verify-baseline-static/Cargo.toml \
+    > "$WORK/checker-build.log" 2>&1 \
+    || { tail -30 "$WORK/checker-build.log"; die "checker build failed"; }
+
+  log "static ISA scan — floor: x86-64 (SSE2) + CMPXCHG16B"
+  scripts/verify-baseline-static/target/release/verify-baseline-static \
+    --binary "$bin" \
+    --allowlist scripts/verify-baseline-static/allowlist-x64.txt \
+    2>&1 | tee "$WORK/static-scan.log"
+}
+
+stage_stage() {
+  cd "$WORK"
+  mkdir -p out
+  local bin
+  bin=$(cat bun-path.txt)
+  cp "bun/$bin" out/bun
+  chmod +x out/bun
+  cp bun/scripts/verify-baseline-static/target/release/verify-baseline-static out/
+  cp static-scan.log out/
+  cp bun-commit.txt webkit-version.txt out/
+  objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1 > out/glibc-floor.txt
+  objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV > out/glibc-symbols.txt
+  file out/bun > out/binary-info.txt
+  ls -la out/
+}
+
+main() {
+  mkdir -p "$WORK"
+  local stage="${1:-all}"
+  case "$stage" in
+    toolchain) stage_toolchain ;;
+    source) stage_source ;;
+    icu) stage_icu ;;
+    build) stage_build ;;
+    scan) stage_scan ;;
+    stage) stage_stage ;;
+    all)
+      stage_toolchain
+      stage_source
+      stage_icu
+      stage_build
+      stage_scan
+      stage_stage
+      ;;
+    *) die "unknown stage: $stage (expected toolchain|source|icu|build|scan|stage|all)" ;;
+  esac
+}
+main "$@"
