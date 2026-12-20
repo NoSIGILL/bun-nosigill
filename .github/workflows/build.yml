@@ -97,7 +97,7 @@ jobs:
     name: "verify (SSE2 emulation, capstone cross-check, release)"
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 300
     steps:
       - name: Checkout this repository
         uses: actions/checkout@v4

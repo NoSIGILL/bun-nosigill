@@ -34,7 +34,7 @@ stage_toolchain() {
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
     curl ca-certificates xz-utils git python3 perl patch make pkg-config \
-    unzip file binutils ccache cmake >/dev/null
+    unzip file binutils ccache cmake gcc >/dev/null
   df_h
 
   log "libicu70 (LLVM's Linux release binaries are linked against it)"
@@ -80,22 +80,28 @@ stage_sysroot() {
   log "assemble the glibc 2.31 sysroot (focal debs + gcc-13, as oven-sh's CI images)"
   mkdir -p "$sysroot"
 
+  # Exact pins from oven-sh's ci-images spec (scripts/build/ci-images/spec.ts,
+  # pins.glibcSysroot). Launchpad keeps every published version as a fallback
+  # for when the archive pool has moved on.
   fetch_deb() {
-    local pool="$1" pattern="$2" url
-    url=$(curl -fsSL "http://archive.ubuntu.com/ubuntu/pool/$pool/" \
-      | grep -oE "href=\"[^\"]*${pattern}[^\"]*amd64\.deb\"" \
-      | sed 's/href="//;s/"$//' | sort -V | tail -1)
-    [ -n "$url" ] || die "no ${pattern} deb found under pool/$pool"
-    curl -fsSL -o /tmp/pkg.deb "http://archive.ubuntu.com/ubuntu/pool/$pool/$url"
-    dpkg-deb -x /tmp/pkg.deb "$sysroot"
-    rm -f /tmp/pkg.deb
-    echo "  $url"
+    local file="$1" pool="$2" url
+    for url in \
+      "http://archive.ubuntu.com/ubuntu/pool/$pool/$file" \
+      "https://launchpad.net/ubuntu/+archive/primary/+files/$file"; do
+      if curl -fsSL -o /tmp/pkg.deb "$url"; then
+        dpkg-deb -x /tmp/pkg.deb "$sysroot"
+        rm -f /tmp/pkg.deb
+        echo "  $url"
+        return 0
+      fi
+    done
+    die "could not download $file"
   }
-  fetch_deb main/g/glibc 'libc6_2\.31-0ubuntu'
-  fetch_deb main/g/glibc 'libc6-dev_2\.31-0ubuntu'
-  fetch_deb main/l/linux 'linux-libc-dev_5\.4\.0-'
-  fetch_deb main/libx/libxcrypt 'libcrypt1_4\.4\.10-'
-  fetch_deb main/libx/libxcrypt 'libcrypt-dev_4\.4\.10-'
+  fetch_deb libc6_2.31-0ubuntu9.18_amd64.deb main/g/glibc
+  fetch_deb libc6-dev_2.31-0ubuntu9.18_amd64.deb main/g/glibc
+  fetch_deb linux-libc-dev_5.4.0-216.236_amd64.deb main/l/linux
+  fetch_deb libcrypt1_4.4.10-10ubuntu4_amd64.deb main/libx/libxcrypt
+  fetch_deb libcrypt-dev_4.4.10-10ubuntu4_amd64.deb main/libx/libxcrypt
 
   curl -fsSL -o /tmp/gcc13.tar.gz \
     "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz"
