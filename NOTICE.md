@@ -17,11 +17,23 @@ sources by the public GitHub Actions workflow in this repository:
 | ICU4C | https://github.com/unicode-org/icu | ICU License (open source) | the version pinned in the WebKit checkout's `icu/source.json` |
 | LLVM/Clang 23.1.1 (build toolchain only, not shipped) | https://github.com/llvm/llvm-project | Apache-2.0 with LLVM exceptions | `LLVM-23.1.1-Linux-X64` release tarball |
 
-The Bun sources are modified by exactly one patch, kept in
-[`patches/0001-x86-64-sse2-floor.patch`](patches/0001-x86-64-sse2-floor.patch)
-(also attached to every release). The patch lowers the x86-64 CPU floor from
-Nehalem (SSE4.2) to the original x86-64 baseline (SSE2), and lowers the floor
-of Bun's own static ISA checker and emulator configuration to match.
+The sources are modified by exactly two patches, kept in this repository and
+attached to every release:
+
+- [`patches/0001-x86-64-sse2-floor.patch`](patches/0001-x86-64-sse2-floor.patch)
+  modifies Bun's build: the x86-64 CPU floor is lowered from Nehalem (SSE4.2)
+  to the original x86-64 baseline (SSE2), and the floors of Bun's own static
+  ISA checker and emulator configuration are lowered to match.
+- [`patches/0002-webkit-aot-swar-countbits.patch`](patches/0002-webkit-aot-swar-countbits.patch)
+  modifies the pinned WebKit/JavaScriptCore source: the AOT LLInt `countBits`
+  macro uses `popcntq` unconditionally (present even in official "baseline"
+  Bun builds — a real SIGILL source on POPCNT-less CPUs such as Core 2); the
+  patch switches it to the SWAR bit-count sequence from the same macro.
+
+The release is additionally gated on an allowlist overlay
+([`allowlist/allowlist-nosigill-x64.txt`](allowlist/allowlist-nosigill-x64.txt)):
+every entry there is a runtime-CPUID-gated symbol family, reviewed in the
+sources (the gates are documented in the file).
 
 ## License compliance
 

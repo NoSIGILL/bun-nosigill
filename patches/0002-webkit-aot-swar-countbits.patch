@@ -1,0 +1,58 @@
+diff -ru a/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm b/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm	2026-12-20 14:26:10.058306832 +0000
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm	2026-12-20 14:26:10.059306838 +0000
+@@ -294,30 +294,30 @@
+ 
+ # Leaves the address of the field in address and its AOT::SlotRepresentation in representation.
+ macro countBits(value, scratch, mask)
+-    # The stubs of compiled code count with the same instruction.
+-    if X86_64
+-        popcntq value, value
+-    else
+-        move value, scratch
+-        urshiftq 1, scratch
+-        move 0x5555555555555555, mask
+-        andq mask, scratch
+-        subq scratch, value
+-        move value, scratch
+-        urshiftq 2, scratch
+-        move 0x3333333333333333, mask
+-        andq mask, scratch
+-        andq mask, value
+-        addq scratch, value
+-        move value, scratch
+-        urshiftq 4, scratch
+-        addq scratch, value
+-        move 0x0f0f0f0f0f0f0f0f, mask
+-        andq mask, value
+-        move 0x0101010101010101, mask
+-        mulq mask, value
+-        urshiftq 56, value
+-    end
++    # NoSIGILL: upstream takes `popcntq` on X86_64 because its release
++    # floor (Nehalem) has POPCNT. The NoSIGILL floor is the original x86-64
++    # baseline (SSE2, no POPCNT), so always use the SWAR sequence — it
++    # computes the same value. The compiled stubs call std::popcount,
++    # which at -march=x86-64 also compiles to a POPCNT-free sequence.
++    move value, scratch
++    urshiftq 1, scratch
++    move 0x5555555555555555, mask
++    andq mask, scratch
++    subq scratch, value
++    move value, scratch
++    urshiftq 2, scratch
++    move 0x3333333333333333, mask
++    andq mask, scratch
++    andq mask, value
++    addq scratch, value
++    move value, scratch
++    urshiftq 4, scratch
++    addq scratch, value
++    move 0x0f0f0f0f0f0f0f0f, mask
++    andq mask, value
++    move 0x0101010101010101, mask
++    mulq mask, value
++    urshiftq 56, value
+ end
+ 
+ # computeFieldAddress() in the stubs. A field outside the cell lies in a granule of the Extension, which holds only the granules whose bits are set.

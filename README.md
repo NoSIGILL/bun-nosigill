@@ -18,15 +18,14 @@
 
 Сборка полностью воспроизводима из публичных источников одним workflow (кнопкой, см. ниже). Никаких бинарников в git — готовые файлы публикуются только в [Releases](../../releases) и только через GitHub Actions.
 
-1. **Патч** [`patches/0001-x86-64-sse2-floor.patch`](patches/0001-x86-64-sse2-floor.patch) меняет три вещи в исходниках Bun:
-   - `-march=nehalem` → `-march=x86-64` для всего C++ (флаг транслируется и в `-Ctarget-cpu=x86-64` для Rust-части);
-   - пол собственного статического проверщика инструкций Bun (`verify-baseline-static`) опускается с Nehalem до SSE2;
-   - эмуляционная проверка теперь запускается на модели `qemu64,-sse3,+cx16` (CPU только с SSE2).
+1. **Патчи** меняют минимально необходимое:
+   - [`patches/0001-x86-64-sse2-floor.patch`](patches/0001-x86-64-sse2-floor.patch) — в исходниках Bun: `-march=nehalem` → `-march=x86-64` (транслируется и в `-Ctarget-cpu=x86-64` для Rust-части); пол статического проверщика Bun (`verify-baseline-static`) опускается до SSE2; эмуляционная проверка — на модели `qemu64,-sse3,+cx16` (CPU только с SSE2);
+   - [`patches/0002-webkit-aot-swar-countbits.patch`](patches/0002-webkit-aot-swar-countbits.patch) — в пиннутых исходниках WebKit: макрос `countBits` AOT-LLInt использует `popcntq` безусловно (это есть и в официальных «baseline» сборках — реальный источник SIGILL на CPU без POPCNT, например Core 2); заменён на SWAR-последовательность из того же макроса.
 2. **WebKit/JavaScriptCore собирается из исходников** (пин `autobuild-*` берётся из `WEBKIT_VERSION` собираемого тега Bun) — пребилт-библиотеки Oven скомпилированы под nehalem и не годятся. Профиль сборки: `release-local` (LTO выключен).
 3. **ICU** пересобирается статически с `-march=x86-64` (скриптом `hardened-icu.sh` из исходников Bun, версия ICU — из пина WebKit). Из пребилта берётся только `libicudata.a` — это чистые данные Unicode без кода.
 4. Тулчейн и glibc — как у релизной CI апстрима: **LLVM 23.1.1** и линковка против **sysroot glibc 2.31 + gcc-13** (`/opt/linux-sysroot-glibc`, собирается в CI из тех же пинов, что сборочные образы Oven), контейнер **ubuntu:22.04**. Итоговый пол glibc измеряется по символам бинаря и публикуется в релизе.
 5. **Верификация перед релизом** (три независимых проверки, любая непройденная валит job):
-   - статический скан каждой инструкции бинаря против пола SSE2 (iced_x86-сканер Bun с опущенным полом, атрибуция по символам + allowlist с «потолками» фич);
+   - статический скан каждой инструкции бинаря против пола SSE2 (iced_x86-сканер Bun с опущенным полом, атрибуция по символам + allowlist с «потолками» фич; поверх allowlist'а Bun — наш [`allowlist-nosigill-x64.txt`](allowlist/allowlist-nosigill-x64.txt), где каждая запись — runtime-gated семейство, проверенное по исходникам);
    - запуск под `qemu-x86_64 -cpu qemu64,-sse3,+cx16` (эмуляция CPU без SSE3+): SIMD/compression-фикстуры Bun и AoT-скомпилированная программа;
    - независимый capstone-сканер [`tools/check_isa.py`](tools/check_isa.py).
 
@@ -55,12 +54,13 @@ Actions → **build** → *Run workflow*:
 ## Структура репозитория
 
 ```
-patches/0001-x86-64-sse2-floor.patch  — единственная правка исходников Bun
-tools/check_isa.py                    — независимый ISA-сканер (capstone)
-allowlist/allowlist-nosigill-x64.txt  — NoSIGILL-оверлей allowlist (пуст по умолчанию)
-scripts/ci-build.sh                   — этапы сборки (контейнер ubuntu:20.04)
-scripts/ci-verify.sh                  — верификация + публикация релиза
-.github/workflows/build.yml           — workflow: build → verify → release
+patches/0001-x86-64-sse2-floor.patch     — правка исходников Bun (пол SSE2)
+patches/0002-webkit-aot-swar-countbits.patch — правка WebKit (POPCNT → SWAR в AOT LLInt)
+tools/check_isa.py                       — независимый ISA-сканер (capstone)
+allowlist/allowlist-nosigill-x64.txt     — оверлей allowlist (runtime-gated семейства)
+scripts/ci-build.sh                      — этапы сборки (контейнер ubuntu:22.04 + sysroot glibc 2.31)
+scripts/ci-verify.sh                      — верификация + публикация релиза
+.github/workflows/build.yml              — workflow: build → verify → release (режимы full / fast)
 ```
 
 ## Лицензии

@@ -154,6 +154,17 @@ stage_source() {
     git clone --depth 1 --branch "$webkit_version" "$WEBKIT_REPO.git" "$WORK/webkit"
     rm -rf "$WORK/webkit/.git"
   fi
+  # NoSIGILL WebKit patch: the AOT LLInt countBits macro takes `popcntq`
+  # on x86_64 (fine at upstream's Nehalem floor, SIGILL on SSE2-only CPUs);
+  # patch it to the SWAR sequence. Guarded so a cached (already patched)
+  # checkout is left alone.
+  local aot_asm="$WORK/webkit/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm"
+  if grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
+    log "apply the NoSIGILL WebKit patch (AOT countBits: SWAR instead of popcnt)"
+    patch -d "$WORK/webkit" -p1 --quiet < "$REPO/patches/0002-webkit-aot-swar-countbits.patch"
+  else
+    log "WebKit already patched (cached checkout)"
+  fi
   df_h
 }
 
