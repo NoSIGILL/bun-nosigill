@@ -207,9 +207,9 @@ stage_build() {
     export BUN_WEBKIT_PATH="$WORK/webkit"
     export BUN_ICU_ROOT="$WORK/icu-root"
   fi
-  export CCACHE_DIR="$WORK/ccache"
-  mkdir -p "$CCACHE_DIR"
-  ccache -M 4G >/dev/null 2>&1 || true
+  # bun's build keeps ccache (and cargo caches) inside this machine-shared dir
+  export BUN_BUILD_CACHE_DIR="$WORK/build-cache"
+  mkdir -p "$BUN_BUILD_CACHE_DIR"
 
   cd "$WORK/bun"
   # NoSIGILL overlay allowlist (entries reviewed as runtime-gated), on top of

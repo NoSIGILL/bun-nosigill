@@ -59,7 +59,7 @@ jobs:
       - name: ccache cache (restore)
         uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}/.nosigill/ccache
+          path: ${{ github.workspace }}/.nosigill/build-cache
           key: ccache-${{ env.MODE }}-${{ env.BUN_REF }}-${{ github.sha }}
           restore-keys: |
             ccache-${{ env.MODE }}-${{ env.BUN_REF }}-
@@ -88,7 +88,7 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: ${{ github.workspace }}/.nosigill/ccache
+          path: ${{ github.workspace }}/.nosigill/build-cache
           key: ccache-${{ env.MODE }}-${{ env.BUN_REF }}-${{ github.sha }}
 
       - name: WebKit source cache (save)
