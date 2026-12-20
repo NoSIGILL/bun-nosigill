@@ -209,8 +209,16 @@ stage_build() {
 
   log "build bun (release-local, x86-64 SSE2 floor)"
   df_h
+  set +e
   bun scripts/build.ts --profile=release-local --baseline=on --canary=off \
     -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -5
+  local rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
+    log "build failed (exit $rc) — last 150 lines of build.log:"
+    tail -150 "$WORK/build.log" || true
+    exit "$rc"
+  fi
   df_h
 
   local bin
