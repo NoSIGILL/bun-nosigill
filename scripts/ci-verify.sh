@@ -23,6 +23,10 @@ ART="$REPO/artifact"
 BIN="$ART/bun"
 [ -f "$BIN" ] || die "artifact binary not found"
 chmod +x "$BIN"
+# The shipped `bun` is --strip-all'ed; its unstripped twin bun-profile (same
+# build-id) carries the symbols the static checker's allowlist needs.
+PROF="$ART/bun-profile"
+[ -f "$PROF" ] || PROF="$BIN"
 mkdir -p "$WORK"
 
 log "bun source @ $BUN_REF (harness + fixtures + license)"
@@ -47,11 +51,11 @@ bun --version
 
 log "1/3 — Bun's verification harness (static scan + emulated SSE2 runs)"
 bun scripts/verify-baseline.ts \
-  --binary "$BIN" --arch x64 --emulator "$(command -v qemu-x86_64)" \
+  --binary "$PROF" --arch x64 --emulator "$(command -v qemu-x86_64)" \
   2>&1 | tee "$WORK/verify-baseline.log"
 
 log "2/3 — independent capstone scanner (tools/check_isa.py)"
-python3 "$REPO/tools/check_isa.py" "$BIN" --allow XGETBV \
+python3 "$REPO/tools/check_isa.py" "$PROF" --allow XGETBV \
   --json "$WORK/isa-report.json" 2>&1 | tee "$WORK/check-isa.log"
 
 log "3/3 — smoke tests under qemu ($QEMU_CPU)"

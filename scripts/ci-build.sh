@@ -143,6 +143,10 @@ stage_source() {
   local webkit_version
   webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' scripts/build/deps/webkit.ts | head -1)
   echo "$webkit_version" > "$WORK/webkit-version.txt"
+  if [ "${NOSIGILL_MODE:-full}" = "fast" ]; then
+    log "fast mode: WebKit source not needed (prebuilt WebKit)"
+    return
+  fi
   log "WebKit source: $webkit_version (local build — the prebuilt libraries are compiled at the Nehalem floor)"
   if [ ! -d "$WORK/webkit/Source/WTF" ]; then
     log "clone WebKit source (the repo is too large for GitHub's archive endpoints)"
@@ -154,6 +158,10 @@ stage_source() {
 }
 
 stage_icu() {
+  if [ "${NOSIGILL_MODE:-full}" = "fast" ]; then
+    log "fast mode: ICU not needed (prebuilt WebKit)"
+    return
+  fi
   export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
   cd "$WORK/bun"
   local out="$WORK/icu-build"
@@ -195,8 +203,10 @@ stage_icu() {
 
 stage_build() {
   export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
-  export BUN_WEBKIT_PATH="$WORK/webkit"
-  export BUN_ICU_ROOT="$WORK/icu-root"
+  if [ "${NOSIGILL_MODE:-full}" != "fast" ]; then
+    export BUN_WEBKIT_PATH="$WORK/webkit"
+    export BUN_ICU_ROOT="$WORK/icu-root"
+  fi
   export CCACHE_DIR="$WORK/ccache"
   mkdir -p "$CCACHE_DIR"
   ccache -M 4G >/dev/null 2>&1 || true
@@ -207,10 +217,19 @@ stage_build() {
   cat "$REPO/allowlist/allowlist-nosigill-x64.txt" \
     >> scripts/verify-baseline-static/allowlist-x64.txt || true
 
-  log "build bun (release-local, x86-64 SSE2 floor)"
+  local profile="release-local" out_dir="build/release-local"
+  local webkit_flag=(--webkit=local)
+  if [ "${NOSIGILL_MODE:-full}" = "fast" ]; then
+    profile="debug-no-asan"
+    out_dir="build/fast"
+    webkit_flag=(--webkit=prebuilt)
+  fi
+
+  log "build bun (profile=$profile, x86-64 SSE2 floor)"
   df_h
   set +e
-  bun scripts/build.ts --profile=release-local --baseline=on --canary=off \
+  bun scripts/build.ts --profile="$profile" --baseline=on --canary=off \
+    --build-dir="$out_dir" "${webkit_flag[@]}" \
     -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -5
   local rc=$?
   set -e
@@ -220,26 +239,28 @@ stage_build() {
     exit "$rc"
   fi
   df_h
+  ls -la "$out_dir" | head -20
 
-  local bin
-  bin=$(find build -maxdepth 4 -type f -name bun -perm -u+x -path '*release-local*' | head -1)
-  [ -n "$bin" ] || bin=$(find build -maxdepth 4 -type f -name bun -perm -u+x | head -1)
+  local bin prof
+  bin=$(find "$out_dir" -maxdepth 1 -type f -perm -u+x \( -name bun -o -name bun-debug \) | head -1)
   [ -n "$bin" ] || { find build -maxdepth 3 -type f | head -20; die "bun binary not found"; }
+  prof=$(find "$out_dir" -maxdepth 1 -type f -perm -u+x -name 'bun*profile*' | head -1)
   echo "$bin" > "$WORK/bun-path.txt"
-  log "built: $bin"
+  [ -n "$prof" ] && echo "$prof" > "$WORK/bun-profile-path.txt"
+  log "built: $bin${prof:+ (unstripped twin: $prof)}"
   "$bin" --version
 }
 
 stage_scan() {
-  export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+  if [ "${NOSIGILL_MODE:-full}" = "fast" ]; then
+    log "fast mode: static scan skipped (prebuilt WebKit is compiled at the Nehalem floor)"
+    return
+  fi
   cd "$WORK/bun"
+  # The release `bun` is --strip-all'ed (no symtab): scan its unstripped twin
+  # `bun-profile` — same code, same build-id, symbols for the allowlist.
   local bin
-  bin=$(cat "$WORK/bun-path.txt")
-
-  log "build the floored static checker (scripts/verify-baseline-static)"
-  cargo build --release --manifest-path scripts/verify-baseline-static/Cargo.toml \
-    > "$WORK/checker-build.log" 2>&1 \
-    || { tail -30 "$WORK/checker-build.log"; die "checker build failed"; }
+  bin=$(cat "$WORK/bun-profile-path.txt" 2>/dev/null || cat "$WORK/bun-path.txt")
 
   log "static ISA scan — floor: x86-64 (SSE2) + CMPXCHG16B"
   scripts/verify-baseline-static/target/release/verify-baseline-static \
@@ -249,14 +270,25 @@ stage_scan() {
 }
 
 stage_stage() {
+  export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
+  cd "$WORK/bun"
+  log "build the floored static checker (scripts/verify-baseline-static)"
+  cargo build --release --manifest-path scripts/verify-baseline-static/Cargo.toml \
+    > "$WORK/checker-build.log" 2>&1 \
+    || { tail -30 "$WORK/checker-build.log"; die "checker build failed"; }
+
   cd "$WORK"
   mkdir -p out
   local bin
   bin=$(cat bun-path.txt)
   cp "bun/$bin" out/bun
   chmod +x out/bun
+  if [ -f bun-profile-path.txt ]; then
+    cp "bun/$(cat bun-profile-path.txt)" out/bun-profile
+    chmod +x out/bun-profile
+  fi
   cp bun/scripts/verify-baseline-static/target/release/verify-baseline-static out/
-  cp static-scan.log out/
+  [ -f static-scan.log ] && cp static-scan.log out/ || true
   cp bun-commit.txt webkit-version.txt out/
   objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1 > out/glibc-floor.txt
   objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV > out/glibc-symbols.txt

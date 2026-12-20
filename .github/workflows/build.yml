@@ -3,6 +3,12 @@ name: build
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "full = release-local + local WebKit + verify + release; fast = debug + prebuilt WebKit (quick harness iteration, no scan gate, no release)"
+        required: true
+        default: "full"
+        type: choice
+        options: ["full", "fast"]
       bun_ref:
         description: "oven-sh/bun ref (tag or branch)"
         required: true
@@ -18,16 +24,18 @@ permissions:
 env:
   BUN_REF: ${{ github.event.inputs.bun_ref || 'bun-v1.5.0' }}
   RELEASE_TAG: ${{ github.event.inputs.release_tag || '' }}
+  MODE: ${{ github.event.inputs.mode || 'full' }}
 
 jobs:
   build:
-    name: "build (ubuntu:22.04 + glibc 2.31 sysroot, SSE2 floor)"
+    name: "build (${{ github.event.inputs.mode || 'full' }}, x86-64 SSE2 floor)"
     runs-on: ubuntu-latest
     timeout-minutes: 330
     container:
       image: ubuntu:22.04
     env:
       BUILD_JOBS: "4"
+      NOSIGILL_MODE: ${{ github.event.inputs.mode || 'full' }}
     steps:
       # actions/checkout runs inside the container and needs git there first
       - name: git for checkout
@@ -39,22 +47,22 @@ jobs:
       - name: Checkout this repository
         uses: actions/checkout@v4
 
-      - name: WebKit source cache
-        uses: actions/cache@v4
+      - name: WebKit source cache (restore)
+        if: env.MODE != 'fast'
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.nosigill/webkit
           key: webkit-${{ env.BUN_REF }}
           restore-keys: |
             webkit-${{ env.BUN_REF }}-
-            webkit-
 
-      - name: ccache cache
-        uses: actions/cache@v4
+      - name: ccache cache (restore)
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.nosigill/ccache
-          key: ccache-${{ env.BUN_REF }}-${{ github.sha }}
+          key: ccache-${{ env.MODE }}-${{ env.BUN_REF }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ env.BUN_REF }}-
+            ccache-${{ env.MODE }}-${{ env.BUN_REF }}-
             ccache-
 
       - name: Toolchain (LLVM 23.1.1, rustup, bun)
@@ -63,17 +71,33 @@ jobs:
       - name: glibc 2.31 sysroot (as upstream's CI image)
         run: bash scripts/ci-build.sh sysroot
 
-      - name: Sources (bun @ ${{ env.BUN_REF }} + pinned WebKit)
+      - name: Sources (bun @ ${{ env.BUN_REF }})
         run: bash scripts/ci-build.sh source
 
       - name: ICU (static, -march=x86-64)
+        if: env.MODE != 'fast'
         run: bash scripts/ci-build.sh icu
 
-      - name: Build bun (release-local, SSE2 floor)
+      - name: Build bun (SSE2 floor)
         run: bash scripts/ci-build.sh build
 
-      - name: Static ISA scan (SSE2 floor)
-        run: bash scripts/ci-build.sh scan
+      # save caches explicitly: actions/cache's own post step is post-if:
+      # success() and skips saving when a later step fails
+      - name: ccache cache (save)
+        if: '!cancelled()'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/ccache
+          key: ccache-${{ env.MODE }}-${{ env.BUN_REF }}-${{ github.sha }}
+
+      - name: WebKit source cache (save)
+        if: '!cancelled()'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/webkit
+          key: webkit-${{ env.BUN_REF }}
 
       - name: Stage artifacts
         run: bash scripts/ci-build.sh stage
@@ -85,6 +109,7 @@ jobs:
           if-no-files-found: error
           path: |
             .nosigill/out/bun
+            .nosigill/out/bun-profile
             .nosigill/out/verify-baseline-static
             .nosigill/out/static-scan.log
             .nosigill/out/bun-commit.txt
@@ -93,9 +118,16 @@ jobs:
             .nosigill/out/glibc-symbols.txt
             .nosigill/out/binary-info.txt
 
+      # AFTER the artifact upload, so a scan failure still leaves the binary
+      # downloadable for local allowlist iteration
+      - name: Static ISA scan (SSE2 floor)
+        if: env.MODE != 'fast'
+        run: bash scripts/ci-build.sh scan
+
   verify:
     name: "verify (SSE2 emulation, capstone cross-check, release)"
     needs: build
+    if: github.event.inputs.mode != 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
