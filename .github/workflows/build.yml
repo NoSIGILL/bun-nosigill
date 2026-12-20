@@ -17,6 +17,10 @@ on:
         description: "Release tag to publish after verification passes (e.g. bun-v1.5.0-nosigill.1). Empty = build + verify only."
         required: false
         default: ""
+      verify_from_run:
+        description: "Verify-only fast mode: reuse the build artifact of this run id (skips the ~2h build job). Empty = build from scratch."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -29,6 +33,7 @@ env:
 jobs:
   build:
     name: "build (${{ github.event.inputs.mode || 'full' }}, x86-64 SSE2 floor)"
+    if: github.event.inputs.verify_from_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 330
     container:
@@ -127,7 +132,7 @@ jobs:
   verify:
     name: "verify (SSE2 emulation, capstone cross-check, release)"
     needs: build
-    if: github.event.inputs.mode != 'fast'
+    if: always() && (github.event.inputs.mode != 'fast') && (needs.build.result == 'success' || github.event.inputs.verify_from_run != '')
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -146,6 +151,8 @@ jobs:
         with:
           name: bun-nosigill-build
           path: artifact
+          run-id: ${{ github.event.inputs.verify_from_run || '' }}
+          github-token: ${{ github.token }}
 
       - name: Verify and release
         run: bash scripts/ci-verify.sh

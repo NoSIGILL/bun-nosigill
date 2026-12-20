@@ -49,6 +49,26 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 bun --version
 
+log "0/3 — emulated sanity diagnostics (both CPU models, full output)"
+# qemu64 is a synthetic model; bun may behave differently on a realistic
+# model with the same floor. Run --version under BOTH and show everything.
+for cpu in "$QEMU_CPU" "Nehalem,-sse3,-ssse3,-sse4.1,-sse4.2,-popcnt"; do
+  echo "--- qemu -cpu $cpu: bun --version ---"
+  qemu-x86_64 -cpu "$cpu" "$BIN" --version 2>&1 || echo "(exit $?)"
+  echo "--- qemu -cpu $cpu: bun-profile --version ---"
+  qemu-x86_64 -cpu "$cpu" "$PROF" --version 2>&1 || echo "(exit $?)"
+  echo "--- qemu -cpu $cpu: bun -e 'console.log(40+2)' ---"
+  qemu-x86_64 -cpu "$cpu" "$BIN" -e 'console.log("eval:", 40 + 2)' 2>&1 || echo "(exit $?)"
+done
+
+# verify-baseline.ts's annotate() calls Buildkite's CLI (buildkite-agent),
+# which does not exist on GitHub Actions and crashes the harness when a
+# check fails; a no-op shim keeps the harness reporting.
+mkdir -p /tmp/shim-bin
+printf '#!/bin/sh\nexit 0\n' > /tmp/shim-bin/buildkite-agent
+chmod +x /tmp/shim-bin/buildkite-agent
+export PATH="/tmp/shim-bin:$PATH"
+
 log "1/3 — Bun's verification harness (static scan + emulated SSE2 runs)"
 bun scripts/verify-baseline.ts \
   --binary "$PROF" --arch x64 --emulator "$(command -v qemu-x86_64)" \
