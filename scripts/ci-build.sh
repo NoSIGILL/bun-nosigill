@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # NoSIGILL — build stage for Bun with the x86-64 (SSE2) instruction floor.
-# Runs inside ubuntu:20.04 — the same base oven-sh builds its release CI on
-# (via its own CI images), so the glibc/toolchain baseline matches upstream.
+# Runs inside ubuntu:22.04 and links against a glibc 2.31 sysroot assembled
+# from the same pins oven-sh's CI images use, so the toolchain and the glibc
+# floor match upstream release builds.
 #
 # Stages (subcommands). All state lives under .nosigill/ so GitHub Actions
 # caches and re-runs work:
-#   toolchain  LLVM 23.1.1, gcc-13 (libstdc++ headers for clang), libicu70,
-#              rustup, bun
+#   toolchain  LLVM 23.1.1, rustup, bun
+#   sysroot    /opt/linux-sysroot-glibc: focal glibc 2.31 debs + gcc-13
+#              (libstdc++ headers/libs, as in oven-sh's CI images)
 #   source     clone oven-sh/bun at $BUN_REF, apply the NoSIGILL patch, fetch
 #              the pinned WebKit source (local WebKit build, see NOTICE.md)
 #   icu        static ICU rebuilt at -march=x86-64 (libicudata is pure data
@@ -35,28 +37,13 @@ stage_toolchain() {
     unzip file binutils ccache cmake >/dev/null
   df_h
 
-  log "gcc-13 (clang needs GCC >= 11 libstdc++ headers on focal)"
-  local t=/tmp/gcc13
-  mkdir -p "$t"
-  curl -fsSL -o /tmp/gcc13.tar.gz \
-    "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz"
-  tar xzf /tmp/gcc13.tar.gz -C "$t"
-  local debs
-  debs=$(find "$t" -name '*.deb' | tr '\n' ' ')
-  if [ -n "${debs// /}" ]; then
-    # shellcheck disable=SC2086
-    dpkg -i $debs || apt-get -f install -y -qq
-  fi
-  if [ -d "$t/usr" ]; then cp -a "$t/usr/." /usr/; fi
-  rm -rf "$t" /tmp/gcc13.tar.gz
-  g++ --version | head -1 || true
-  find /usr/lib/gcc -name 'libatomic.a' | head -3 || true
-
   log "libicu70 (LLVM's Linux release binaries are linked against it)"
-  curl -fsSL -o /tmp/libicu70.deb \
-    "http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb"
-  dpkg -i /tmp/libicu70.deb || apt-get -f install -y -qq
-  rm -f /tmp/libicu70.deb
+  if ! apt-get install -y -qq --no-install-recommends libicu70 >/dev/null 2>&1; then
+    curl -fsSL -o /tmp/libicu70.deb \
+      "http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb"
+    dpkg -i /tmp/libicu70.deb || apt-get -f install -y -qq
+    rm -f /tmp/libicu70.deb
+  fi
 
   log "LLVM ${LLVM_VERSION}"
   curl -fsSL -o /tmp/llvm.tar.xz \
@@ -82,6 +69,58 @@ stage_toolchain() {
   export PATH="$HOME/.bun/bin:$PATH"
   bun --version
   df_h
+}
+
+stage_sysroot() {
+  local sysroot=/opt/linux-sysroot-glibc
+  if [ -d "$sysroot/usr/include/c++/13" ]; then
+    log "glibc 2.31 sysroot already assembled"
+    return
+  fi
+  log "assemble the glibc 2.31 sysroot (focal debs + gcc-13, as oven-sh's CI images)"
+  mkdir -p "$sysroot"
+
+  fetch_deb() {
+    local pool="$1" pattern="$2" url
+    url=$(curl -fsSL "http://archive.ubuntu.com/ubuntu/pool/$pool/" \
+      | grep -oE "href=\"[^\"]*${pattern}[^\"]*amd64\.deb\"" \
+      | sed 's/href="//;s/"$//' | sort -V | tail -1)
+    [ -n "$url" ] || die "no ${pattern} deb found under pool/$pool"
+    curl -fsSL -o /tmp/pkg.deb "http://archive.ubuntu.com/ubuntu/pool/$pool/$url"
+    dpkg-deb -x /tmp/pkg.deb "$sysroot"
+    rm -f /tmp/pkg.deb
+    echo "  $url"
+  }
+  fetch_deb main/g/glibc 'libc6_2\.31-0ubuntu'
+  fetch_deb main/g/glibc 'libc6-dev_2\.31-0ubuntu'
+  fetch_deb main/l/linux 'linux-libc-dev_5\.4\.0-'
+  fetch_deb main/libx/libxcrypt 'libcrypt1_4\.4\.10-'
+  fetch_deb main/libx/libxcrypt 'libcrypt-dev_4\.4\.10-'
+
+  curl -fsSL -o /tmp/gcc13.tar.gz \
+    "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz"
+  mkdir -p /tmp/gcc13
+  tar xzf /tmp/gcc13.tar.gz -C /tmp/gcc13
+  find /tmp/gcc13 -name '*.deb' | sort | while read -r deb; do
+    dpkg-deb -x "$deb" "$sysroot"
+    echo "  gcc13: $(basename "$deb")"
+  done
+  rm -rf /tmp/gcc13 /tmp/gcc13.tar.gz
+
+  # dpkg-deb -x leaves absolute symlinks pointing at the host; keep them
+  # inside the sysroot (same fix as oven-sh's image bake).
+  find "$sysroot" -type l | while read -r link; do
+    local target
+    target=$(readlink "$link" || true)
+    case "$target" in /*) ln -sfn "$sysroot$target" "$link" ;; esac
+  done
+  [ -e "$sysroot/lib/x86_64-linux-gnu/libc.so.6" ] || {
+    mkdir -p "$sysroot/lib"
+    ln -s ../usr/lib/x86_64-linux-gnu "$sysroot/lib/x86_64-linux-gnu"
+  }
+  [ -e "$sysroot/lib64" ] || ln -s usr/lib/x86_64-linux-gnu "$sysroot/lib64"
+
+  log "sysroot ready (usr/include/c++/): $(ls "$sysroot/usr/include/c++/")"
 }
 
 stage_source() {
@@ -123,7 +162,7 @@ stage_icu() {
   rm -rf "$out" "$root"
   mkdir -p "$root/lib" "$root/include"
   bash scripts/build/hardened-icu.sh "$WORK/webkit/icu" "$out" \
-    clang clang++ llvm-ar -march=x86-64 \
+    clang clang++ llvm-ar -march=x86-64 --sysroot=/opt/linux-sysroot-glibc \
     > "$WORK/icu-build.log" 2>&1 \
     || { tail -40 "$WORK/icu-build.log"; die "ICU build failed"; }
   cp "$out/lib/libicuuc.a" "$out/lib/libicui18n.a" "$root/lib/"
@@ -169,7 +208,8 @@ stage_build() {
   df_h
 
   local bin
-  bin=$(find build -maxdepth 3 -type f -name bun -perm -u+x | head -1)
+  bin=$(find build -maxdepth 4 -type f -name bun -perm -u+x -path '*release-local*' | head -1)
+  [ -n "$bin" ] || bin=$(find build -maxdepth 4 -type f -name bun -perm -u+x | head -1)
   [ -n "$bin" ] || { find build -maxdepth 3 -type f | head -20; die "bun binary not found"; }
   echo "$bin" > "$WORK/bun-path.txt"
   log "built: $bin"
@@ -215,6 +255,7 @@ main() {
   local stage="${1:-all}"
   case "$stage" in
     toolchain) stage_toolchain ;;
+    sysroot) stage_sysroot ;;
     source) stage_source ;;
     icu) stage_icu ;;
     build) stage_build ;;
@@ -222,13 +263,14 @@ main() {
     stage) stage_stage ;;
     all)
       stage_toolchain
+      stage_sysroot
       stage_source
       stage_icu
       stage_build
       stage_scan
       stage_stage
       ;;
-    *) die "unknown stage: $stage (expected toolchain|source|icu|build|scan|stage|all)" ;;
+    *) die "unknown stage: $stage (expected toolchain|sysroot|source|icu|build|scan|stage|all)" ;;
   esac
 }
 main "$@"

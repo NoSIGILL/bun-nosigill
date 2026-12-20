@@ -21,11 +21,11 @@ env:
 
 jobs:
   build:
-    name: "build (ubuntu:20.04, x86-64 SSE2 floor)"
+    name: "build (ubuntu:22.04 + glibc 2.31 sysroot, SSE2 floor)"
     runs-on: ubuntu-latest
     timeout-minutes: 330
     container:
-      image: ubuntu:20.04
+      image: ubuntu:22.04
     env:
       BUILD_JOBS: "4"
     steps:
@@ -57,8 +57,11 @@ jobs:
             ccache-${{ env.BUN_REF }}-
             ccache-
 
-      - name: Toolchain (LLVM 23.1.1, gcc-13, rustup, bun)
+      - name: Toolchain (LLVM 23.1.1, rustup, bun)
         run: bash scripts/ci-build.sh toolchain
+
+      - name: glibc 2.31 sysroot (as upstream's CI image)
+        run: bash scripts/ci-build.sh sysroot
 
       - name: Sources (bun @ ${{ env.BUN_REF }} + pinned WebKit)
         run: bash scripts/ci-build.sh source
