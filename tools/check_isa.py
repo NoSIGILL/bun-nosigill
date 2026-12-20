@@ -10,16 +10,18 @@ is reported, attributed to the containing ELF symbol.
 
 Independent second opinion next to Bun's own scripts/verify-baseline-static
 (iced_x86 based); feature names follow the same taxonomy for easy
-cross-reading.
+cross-reading. Sections are scanned in parallel chunks, each aligned to
+symbol boundaries.
 
 Usage:
-  python3 check_isa.py BINARY [--allow F1,F2] [--max-shown N] [--json F]
+  python3 check_isa.py BINARY [--allow F1,F2] [--max-shown N] [--json F] [--jobs N]
 Exit codes: 0 = clean, 1 = violations, 2 = tool error.
 """
 
 import argparse
 import bisect
 import json
+import multiprocessing
 import sys
 from collections import defaultdict
 
@@ -79,7 +81,7 @@ for _feat, _mnems in FEATURES.items():
         MNEMONIC_TO_FEATURE.setdefault(_m, _feat)
 
 
-def classify(mnemonic: str, first_operand: str):
+def classify(mnemonic, first_operand):
     """Feature required by this instruction, or None if floor-safe."""
     if mnemonic in V_EXCEPTIONS:
         return None
@@ -130,86 +132,173 @@ def load_symbols(elf):
     return [], []
 
 
-def scan(binary, allow, max_shown):
+# ───────────────────────── parallel scan ─────────────────────────
+# Section data and symbol tables live in module globals so that the forked
+# worker processes inherit them without pickling 100+ MB payloads.
+
+SECTIONS = []  # {data, addr, syms, starts}
+ALLOW = frozenset()
+BATCH = 1 << 20  # inner decode window within a chunk (slicing bound)
+
+
+def _scan_chunk(job):
+    """Scan one [lo, hi) byte range of SECTIONS[job[0]] and return counts."""
+    idx, lo, hi = job
+    sec = SECTIONS[idx]
+    data, sec_addr = sec["data"], sec["addr"]
+    starts_all = sec["starts"]
+
+    # symbols strictly inside the chunk, for straddle resync + attribution
+    a0 = sec_addr + lo
+    a1 = sec_addr + hi
+    i = bisect.bisect_right(starts_all, a0)
+    inner = []
+    while i < len(starts_all) and starts_all[i] < a1:
+        inner.append(starts_all[i])
+        i += 1
+    inner_starts = inner
+
+    syms = sec["syms"]
+    sym_starts = starts_all
+
+    def symbol_for(addr):
+        j = bisect.bisect_right(sym_starts, addr)
+        if j == 0:
+            return None
+        a, end, name = syms[j - 1]
+        return name if a <= addr < end else None
+
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    allow = ALLOW
+    hits = defaultdict(lambda: defaultdict(int))
+    notes = defaultdict(lambda: defaultdict(int))
+    total = 0
+
+    pos = lo
+    while pos < hi:
+        base = pos
+        top = min(hi, base + BATCH)
+        window = data[base:top]
+        w = 0
+        while w < len(window):
+            if len(window) - w < 16 and top < hi:
+                break  # too close to the window edge: continue in next window
+            stop = w
+            for addr, size, mnem, opstr in md.disasm_lite(
+                    window[w:], sec_addr + base + w):
+                end = addr + size
+                j = bisect.bisect_right(inner_starts, addr)
+                if j < len(inner_starts) and inner_starts[j] < end:
+                    # an instruction straddling a symbol start is mis-decoded
+                    # data: resync decoding at the symbol
+                    stop = inner_starts[j] - sec_addr - base
+                    break
+                stop = end - sec_addr - base
+                total += 1
+                feat = classify(mnem, opstr.split(",")[0] if opstr else "")
+                if feat is not None:
+                    sym = symbol_for(addr) or f"<no-symbol@{addr:#x}>"
+                    (notes if feat in allow else hits)[feat][sym] += 1
+            if stop > w:
+                w = stop
+                continue
+            # capstone stopped on an undecodable byte: single-shot decode
+            # (disasm_lite returns a generator — materialize it)
+            one = list(md.disasm_lite(window[w:w + 16],
+                                      sec_addr + base + w, count=1))
+            if one:
+                addr, size, mnem, opstr = one[0]
+                total += 1
+                feat = classify(mnem, opstr.split(",")[0] if opstr else "")
+                if feat is not None:
+                    sym = symbol_for(addr) or f"<no-symbol@{addr:#x}>"
+                    (notes if feat in allow else hits)[feat][sym] += 1
+                w += size
+            else:
+                w += 1
+        pos = base + w
+    # plain dicts: defaultdict's lambda factory is not picklable
+    return (total,
+            {feat: dict(bysym) for feat, bysym in hits.items()},
+            {feat: dict(bysym) for feat, bysym in notes.items()})
+
+
+def make_jobs(chunk_target=6 << 20):
+    """Chunk every executable section at ~chunk_target bytes, snapped to the
+    next symbol start so chunks never split an instruction."""
+    jobs = []
+    for idx, sec in enumerate(SECTIONS):
+        n = len(sec["data"])
+        starts = sec["starts"]
+        lo = 0
+        while lo < n:
+            target = sec["addr"] + lo + chunk_target
+            j = bisect.bisect_left(starts, target)
+            hi = starts[j] - sec["addr"] if j < len(starts) else n
+            if hi <= lo or hi - lo < 1 << 16:  # tiny tail: fold in
+                hi = n
+            jobs.append((idx, lo, hi))
+            lo = hi
+    return jobs
+
+
+def scan(binary, allow, max_shown, jobs_n):
     with open(binary, "rb") as fh:
         elf = ELFFile(fh)
         if elf.header["e_machine"] != "EM_X86_64":
             sys.stderr.write("not an x86-64 ELF\n")
             return None, 2
-        syms, starts = load_symbols(elf)
-        md = Cs(CS_ARCH_X86, CS_MODE_64)
-
-        def symbol_for(addr):
-            i = bisect.bisect_right(starts, addr)
-            if i == 0:
-                return None
-            a, end, name = syms[i - 1]
-            return name if a <= addr < end else None
-
-        hits = defaultdict(lambda: defaultdict(int))
-        notes = defaultdict(lambda: defaultdict(int))
-        total = 0
-
         for section in elf.iter_sections():
             if not (section["sh_flags"] & 0x4) or not (section["sh_flags"] & 0x2):
                 continue  # need SHF_EXECINSTR + SHF_ALLOC
             data = section.data()
             if not data:
                 continue
-            sec_addr = section["sh_addr"]
-            start_set = sorted(a for a in starts
-                               if sec_addr < a < sec_addr + len(data))
+            syms, starts = load_symbols(elf)
+            SECTIONS.append({
+                "data": data,
+                "addr": section["sh_addr"],
+                "syms": syms,
+                "starts": starts,
+            })
 
-            def handle(off, size, mnem, opstr):
-                """One decoded instruction; returns (resume_offset, ok)."""
-                nonlocal total
-                end = off + size
-                i = bisect.bisect_right(start_set, sec_addr + off)
-                if i < len(start_set) and start_set[i] - sec_addr < end:
-                    # An instruction straddling a symbol start is mis-decoded
-                    # data: resync decoding at the symbol start.
-                    return start_set[i] - sec_addr, False
-                total += 1
-                feat = classify(mnem, opstr.split(",")[0] if opstr else "")
-                if feat:
-                    sym = symbol_for(sec_addr + off) or f"<no-symbol@{sec_addr + off:#x}>"
-                    (notes if feat in allow else hits)[feat][sym] += 1
-                return end, True
+    global ALLOW
+    ALLOW = frozenset(allow)
+    jobs = make_jobs()
+    total = 0
+    hits = defaultdict(lambda: defaultdict(int))
+    notes = defaultdict(lambda: defaultdict(int))
+    if not jobs:
+        return _report(binary, SECTIONS, 0, {}, {}, max_shown), 0
 
-            # Scan in fixed-size windows: capstone's generator stops at the
-            # first undecodable byte, and re-slicing a whole 90 MB .text per
-            # skipped byte is quadratic. Windows keep slicing cost flat.
-            batch = 1 << 22  # 4 MiB
-            n = len(data)
-            pos = 0
-            while pos < n:
-                base = pos
-                window = data[base:base + batch]
-                w = 0
-                while w < len(window):
-                    if len(window) - w < 16:
-                        break  # too close to the window edge: next window
-                    stop = w
-                    for addr, size, mnem, opstr in md.disasm_lite(
-                            window[w:], sec_addr + base + w):
-                        stop, ok = handle(addr - sec_addr, size, mnem, opstr)
-                        if not ok:
-                            break
-                    if stop > w:
-                        w = stop
-                        continue
-                    # capstone stopped on an undecodable byte: single-shot
-                    # decode (tiny slice), else step over the byte
-                    one = md.disasm_lite(window[w:w + 16],
-                                         sec_addr + base + w, count=1)
-                    w += one[0][1] if one else 1
-                pos = base + w
+    workers = min(jobs_n or multiprocessing.cpu_count(), len(jobs), 16)
+    if workers <= 1:
+        results = list(map(_scan_chunk, jobs))
+    else:
+        with multiprocessing.Pool(workers) as pool:
+            # collect inside the with: __exit__ terminates the pool
+            results = list(pool.imap_unordered(_scan_chunk, jobs, chunksize=1))
 
-    report = {
+    for t, h, n in results:
+        total += t
+        for feat, bysym in h.items():
+            for sym, c in bysym.items():
+                hits[feat][sym] += c
+        for feat, bysym in n.items():
+            for sym, c in bysym.items():
+                notes[feat][sym] += c
+
+    return _report(binary, SECTIONS, total, hits, notes, max_shown), \
+        (1 if hits else 0)
+
+
+def _report(binary, sections, total, hits, notes, max_shown):
+    n_syms = sum(len(s["syms"]) for s in sections)
+    return {
         "binary": binary,
         "floor": "x86-64 (SSE2) + CMPXCHG16B",
         "instructions_decoded": total,
-        "symbols": len(syms),
+        "symbols": n_syms,
         "violations": {
             feat: {"instructions": sum(c.values()), "symbols": len(c),
                    "top": sorted(c.items(), key=lambda kv: -kv[1])[:max_shown]}
@@ -219,7 +308,6 @@ def scan(binary, allow, max_shown):
                    "top": sorted(c.items(), key=lambda kv: -kv[1])[:max_shown]}
             for feat, c in notes.items()},
     }
-    return report, (1 if report["violations"] else 0)
 
 
 def main():
@@ -229,10 +317,12 @@ def main():
                     help="comma-separated features to report as notes, not violations")
     ap.add_argument("--max-shown", type=int, default=40)
     ap.add_argument("--json", help="write the full report to this file")
+    ap.add_argument("--jobs", type=int, default=0,
+                    help="worker processes (default: all cores)")
     args = ap.parse_args()
     allow = {f.strip() for f in args.allow.split(",") if f.strip()}
 
-    report, code = scan(args.binary, allow, args.max_shown)
+    report, code = scan(args.binary, allow, args.max_shown, args.jobs)
     if report is None:
         return code
     v_total = sum(v["instructions"] for v in report["violations"].values())
@@ -255,6 +345,7 @@ def main():
         print(f"\nNOTES (allow-listed features): {n_total} instructions")
         for feat, v in sorted(report["notes"].items()):
             print(f"  {feat:14} {v['instructions']:6} insns / {v['symbols']:4} symbols")
+    sys.stdout.flush()
     if args.json:
         with open(args.json, "w") as out:
             json.dump(report, out, indent=1)
@@ -262,4 +353,5 @@ def main():
 
 
 if __name__ == "__main__":
+    multiprocessing.set_start_method("fork", force=True)
     sys.exit(main())
