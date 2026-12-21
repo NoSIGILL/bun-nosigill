@@ -148,6 +148,16 @@ stage_icu_win() {
   command -v clang >/dev/null || die "LLVM 23 not found (run the toolchain stage)"
   [ -d "$WORK/webkit/Source/WTF" ] || die "run the webkit stage first"
 
+  # the container has no C++ standard library headers (the Linux job gets
+  # them from its glibc sysroot); the ICU host build (tools) needs <memory> etc.
+  if ! echo '#include <memory>' | clang++ -E -x c++ - > /dev/null 2>&1; then
+    log "install libstdc++ headers for the ICU host build"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq >/dev/null 2>&1 || true
+    apt-get install -y -qq --no-install-recommends libstdc++-12-dev >/dev/null \
+      || apt-get install -y -qq --no-install-recommends libstdc++-11-dev >/dev/null
+  fi
+
   local icu_out="$WORK/icu-win"   # cached build output (libs + headers)
   if [ -f "$icu_out/lib/icuuc.lib" ] && [ -f "$icu_out/lib/icuin.lib" ] && [ -f "$icu_out/lib/sicudt.lib" ]; then
     log "ICU (windows, SSE2 floor) already built (cached)"
