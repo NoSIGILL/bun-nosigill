@@ -184,9 +184,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.nosigill/icu-win
-          key: icu-win-v1-${{ env.BUN_REF }}
+          key: icu-win-v2-${{ env.BUN_REF }}
           restore-keys: |
-            icu-win-v1-${{ env.BUN_REF }}-
+            icu-win-v2-${{ env.BUN_REF }}-
 
       - name: Toolchain (LLVM 23.1.1, rustup, bun)
         run: bash scripts/ci-build.sh toolchain
@@ -234,7 +234,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.nosigill/icu-win
-          key: icu-win-v1-${{ env.BUN_REF }}
+          key: icu-win-v2-${{ env.BUN_REF }}
 
       - name: Stage artifacts
         run: bash scripts/ci-build-windows.sh stage

@@ -185,10 +185,19 @@ stage_icu_win() {
 
   local icu_out="$WORK/icu-win"   # cached build output (libs + headers)
   if [ -f "$icu_out/lib/icuuc.lib" ] && [ -f "$icu_out/lib/icuin.lib" ] && [ -f "$icu_out/lib/sicudt.lib" ]; then
-    log "ICU (windows, SSE2 floor) already built (cached)"
-  else
-    log "build ICU for windows-x64 at the SSE2 floor (two-stage cross, upstream Dockerfile.windows recipe)"
-    local icu_json="$WORK/webkit/icu/source.json"
+    # the cached sicudt must carry the symbol bun's Rust crate references
+    # (icudt79_dat — pkgdata's suffixed icudt79l_dat does NOT satisfy it);
+    # a cache saved before the incbin repack lacks it, so don't trust it
+    export PATH="/opt/llvm/bin:$PATH"
+    if llvm-nm "$icu_out/lib/sicudt.lib" 2>/dev/null | grep -qw "icudt79_dat"; then
+      log "ICU (windows, SSE2 floor) already built (cached, sicudt symbol verified)"
+      return
+    fi
+    log "cached sicudt.lib lacks icudt79_dat (pre-repack cache) — rebuilding ICU"
+    rm -rf "$icu_out"
+  fi
+  log "build ICU for windows-x64 at the SSE2 floor (two-stage cross, upstream Dockerfile.windows recipe)"
+  local icu_json="$WORK/webkit/icu/source.json"
     [ -f "$icu_json" ] || die "$icu_json not found"
     local version sha256
     version=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$icu_json")
@@ -275,17 +284,37 @@ stage_icu_win() {
     [ -f "$build/lib/libsicuuc.a" ] || die "libsicuuc.a not produced"
     [ -f "$build/lib/libsicuin.a" ] || die "libsicuin.a not produced"
 
-    # the data table is pure data (no code, floor-independent). Prefer the
-    # table the cross build just produced (same pinned sources, no downloads);
-    # fall back to the pinned prebuilt tarball only if the build did not emit
-    # it (upstream's asset is bun-webkit-windows-amd64.tar.gz, not -x64).
-    local sicudt
-    sicudt=$(find "$build/lib" "$build/data/out" -maxdepth 1 \
-      \( -name 'libsicudt*.a' -o -name 'libData*.a' \) 2>/dev/null | head -1 || true)
-    if [ -n "$sicudt" ]; then
-      log "ICU data table from the cross build: $sicudt ($(du -h "$sicudt" | cut -f1))"
+    # The data table is pure data (no code, floor-independent). ICU's pkgdata
+    # static archive names the data symbol with the library suffix:
+    # icudt79l_dat — but bun's src/icu/sys/package.rs expects the stem
+    # icudt79_dat, and nothing else provides it (the C++ common lib receives
+    # the data via udata_setCommonData; only the Rust crate hard-references
+    # the symbol). Upstream sidesteps pkgdata too — WebKit's
+    # icu/compress-data.ts re-embeds the package via .incbin. Do the same with
+    # OUR cross-built package (raw items, no zstd: the reader's zstd path is
+    # magic-gated), plus the suffixed alias, harmless if unreferenced.
+    local sicudt dat stem
+    dat=$(find "$build/data" -name 'icudt*.dat' -size +5M 2>/dev/null | head -1 || true)
+    if [ -n "$dat" ]; then
+      log "packaged ICU data: $dat ($(du -h "$dat" | cut -f1))"
+      stem="${dat##*/}"; stem="${stem%.dat}"
+      export PATH="/opt/llvm/bin:$PATH"
+      command -v clang >/dev/null 2>&1 || die "clang not found for the data object"
+      command -v llvm-ar >/dev/null 2>&1 || die "llvm-ar not found for the data archive"
+      { echo '.section .rdata'
+        echo '.balign 16'
+        echo ".global ${stem%l}_dat"
+        echo "${stem%l}_dat:"
+        echo "${stem}_dat:"
+        echo ".incbin \"$dat\""
+      } > "$src/icudt.S"
+      clang --target=x86_64-pc-windows-msvc -c "$src/icudt.S" -o "$src/icudt79_dat.o" \
+        || die "icudt data object assembly failed"
+      llvm-ar rcs "$src/sicudt.lib" "$src/icudt79_dat.o" || die "sicudt.lib archive failed"
+      sicudt="$src/sicudt.lib"
+      log "sicudt.lib assembled from the cross build ($(du -h "$sicudt" | cut -f1))"
     else
-      log "cross-built ICU data table not found — falling back to the prebuilt tarball (400 MB)"
+      log "packaged ICU data not found — falling back to the prebuilt tarball (400 MB)"
       local webkit_version wk_pre
       webkit_version=$(cat "$WORK/webkit-version.txt")
       wk_pre="$src/prebuilt"
@@ -307,7 +336,6 @@ stage_icu_win() {
     cp "$src/icu/source/i18n/unicode/"*.h "$icu_out/include/unicode/"
     rm -rf "$src"
     df_h
-  fi
 
   # stage where bun's build expects its ICU (wk.B/icu in deps/webkit.ts):
   # the ICU build graph step sees its outputs already present and skips the
