@@ -316,6 +316,8 @@ def scan(binary, allow, allowlist, max_shown, jobs_n):
                 group = twins.get(rng, [sym]) if rng else [sym]
                 if any(n in allowlist for n in group):
                     notes[feat][sym] += hits[feat].pop(sym)
+            if not hits[feat]:
+                del hits[feat]  # empty feature buckets must not count as violations
 
     return _report(binary, SECTIONS, total, hits, notes, max_shown), \
         (1 if hits else 0)
