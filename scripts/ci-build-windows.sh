@@ -275,20 +275,28 @@ stage_icu_win() {
     [ -f "$build/lib/libsicuuc.a" ] || die "libsicuuc.a not produced"
     [ -f "$build/lib/libsicuin.a" ] || die "libsicuin.a not produced"
 
-    # the data table is pure data (no code) — take it from the pinned
-    # prebuilt tarball: it is the same ICU version, already filtered and
-    # zstd-repacked by upstream, with the dict symbols bun expects.
-    local webkit_version wk_pre
-    webkit_version=$(cat "$WORK/webkit-version.txt")
-    wk_pre="$src/prebuilt"
-    mkdir -p "$wk_pre"
-    curl -fsSL --retry 5 -o "$src/wk-win.tar.gz" \
-      "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-windows-x64.tar.gz" \
-      || die "prebuilt webkit tarball download failed"
-    tar xzf "$src/wk-win.tar.gz" -C "$wk_pre" --wildcards '*/lib/sicudt.lib'
+    # the data table is pure data (no code, floor-independent). Prefer the
+    # table the cross build just produced (same pinned sources, no downloads);
+    # fall back to the pinned prebuilt tarball only if the build did not emit
+    # it (upstream's asset is bun-webkit-windows-amd64.tar.gz, not -x64).
     local sicudt
-    sicudt=$(find "$wk_pre" -name sicudt.lib | head -1)
-    [ -n "$sicudt" ] || die "sicudt.lib not found in the prebuilt tarball"
+    sicudt=$(find "$build/lib" "$build/data/out" -maxdepth 1 \
+      \( -name 'libsicudt*.a' -o -name 'libData*.a' \) 2>/dev/null | head -1 || true)
+    if [ -n "$sicudt" ]; then
+      log "ICU data table from the cross build: $sicudt ($(du -h "$sicudt" | cut -f1))"
+    else
+      log "cross-built ICU data table not found — falling back to the prebuilt tarball (400 MB)"
+      local webkit_version wk_pre
+      webkit_version=$(cat "$WORK/webkit-version.txt")
+      wk_pre="$src/prebuilt"
+      mkdir -p "$wk_pre"
+      curl -fsSL --retry 5 -o "$src/wk-win.tar.gz" \
+        "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-windows-amd64.tar.gz" \
+        || die "prebuilt webkit tarball download failed"
+      tar xzf "$src/wk-win.tar.gz" -C "$wk_pre" --wildcards '*/lib/sicudt.lib'
+      sicudt=$(find "$wk_pre" -name sicudt.lib | head -1)
+      [ -n "$sicudt" ] || die "sicudt.lib not found in the prebuilt tarball"
+    fi
 
     rm -rf "$icu_out"
     mkdir -p "$icu_out/lib" "$icu_out/include"

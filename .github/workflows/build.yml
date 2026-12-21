@@ -96,8 +96,8 @@ jobs:
 
       - name: Diagnostics (dump build logs on failure)
         if: failure()
+        shell: bash
         run: |
-          shopt -s nullglob
           for f in "$GITHUB_WORKSPACE"/.nosigill/*.log; do
             [ -f "$f" ] || continue
             echo "===== $f (tail) ====="
@@ -201,8 +201,8 @@ jobs:
 
       - name: Diagnostics (dump build logs on failure)
         if: failure()
+        shell: bash
         run: |
-          shopt -s nullglob
           for f in "$GITHUB_WORKSPACE"/.nosigill/*.log \
                    "$GITHUB_WORKSPACE"/.nosigill/icu-win-src/*.log; do
             [ -f "$f" ] || continue
