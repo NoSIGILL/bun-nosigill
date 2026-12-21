@@ -108,16 +108,19 @@ stage_webkit() {
 # see config.ts detectWindowsSysroot). Pure-bash globbing (nullglob): no ls
 # exit codes under set -e, and paths with spaces stay quoted.
 win_sysroot_paths() { # sets crt_inc ucrt_inc um_inc shared_inc crt_lib ucrt_lib um_lib
+  # both cases in the patterns: xwin writes the SDK side title-case (Include/,
+  # Lib/), the CRT side lowercase (include/, lib/) — and bash's nocaseglob is
+  # unreliable across versions, so spell both out
   shopt -s nullglob
   local sdk="$XWIN_DIR/Windows Kits/10"
   local msvcs=("$XWIN_DIR"/VC/Tools/MSVC/*/)
   local msvc="${msvcs[0]:-}"
-  local ucrt_incs=("$sdk"/include/*/ucrt)
-  local um_incs=("$sdk"/include/*/um)
-  local shared_incs=("$sdk"/include/*/shared)
-  local crt_libs=("$msvc"/lib/x64)
-  local ucrt_libs=("$sdk"/lib/*/ucrt/x64)
-  local um_libs=("$sdk"/lib/*/um/x64)
+  local ucrt_incs=("$sdk"/include/*/ucrt "$sdk"/Include/*/ucrt)
+  local um_incs=("$sdk"/include/*/um "$sdk"/Include/*/um)
+  local shared_incs=("$sdk"/include/*/shared "$sdk"/Include/*/shared)
+  local crt_libs=("$msvc"/lib/x64 "$msvc"/Lib/x64)
+  local ucrt_libs=("$sdk"/lib/*/ucrt/x64 "$sdk"/Lib/*/ucrt/x64)
+  local um_libs=("$sdk"/lib/*/um/x64 "$sdk"/Lib/*/um/x64)
   shopt -u nullglob
   crt_inc="${msvc:+$msvc/include}"
   ucrt_inc="${ucrt_incs[0]:-}"
