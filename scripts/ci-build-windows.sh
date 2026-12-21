@@ -103,10 +103,51 @@ stage_webkit() {
   df_h
 }
 
-# Directory layout helpers for the xwin winsysroot-style splat: find the
-# include/lib dirs by their landmark files instead of hardcoding versions.
-win_find_dir() { # file-name → its directory
-  find "$XWIN_DIR" -type f -name "$1" 2>/dev/null | head -1 | xargs -r dirname
+# Directory layout helpers for the xwin winsysroot-style splat (Visual Studio
+# layout: `VC/Tools/MSVC/<ver>`, `Windows Kits/10`, lowercase include/lib —
+# see config.ts detectWindowsSysroot). Canonical globs first, find -L fallback.
+win_dir_first() { # glob-pattern → first existing dir
+  local d
+  d=$(ls -d $1 2>/dev/null | head -1)
+  [ -n "$d" ] && printf '%s\n' "$d"
+}
+
+win_find_dir() { # file-name → its directory (follows symlinks, any case)
+  local hit
+  hit=$(find -L "$XWIN_DIR" -iname "$1" 2>/dev/null | head -1)
+  [ -n "$hit" ] && dirname "$hit"
+}
+
+win_sysroot_paths() { # sets crt_inc ucrt_inc um_inc shared_inc crt_lib ucrt_lib um_lib
+  local sdk="$XWIN_DIR/Windows Kits/10" msvc
+  msvc=$(win_dir_first "$XWIN_DIR/VC/Tools/MSVC/*/")
+  [ -n "$msvc" ] || die "MSVC dir not found in the xwin splat"
+  crt_inc="$msvc/include"
+  ucrt_inc=$(win_dir_first "$sdk/include/*/ucrt")
+  um_inc=$(win_dir_first "$sdk/include/*/um")
+  shared_inc=$(win_dir_first "$sdk/include/*/shared")
+  crt_lib="$msvc/lib/x64"
+  ucrt_lib=$(win_dir_first "$sdk/lib/*/ucrt/x64")
+  um_lib=$(win_dir_first "$sdk/lib/*/um/x64")
+  # fall back to a content search (case/symlink tolerant)
+  [ -d "$crt_inc" ] || crt_inc=$(win_find_dir vcruntime.h)
+  [ -d "$um_inc" ] || um_inc=$(win_find_dir Windows.h)
+  [ -d "$ucrt_inc" ] || ucrt_inc=$(win_find_dir corecrt.h)
+  [ -d "$crt_lib" ] || crt_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'libcmt.lib' 2>/dev/null | grep -i x64 | head -1)")
+  [ -d "$um_lib" ] || um_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'kernel32.lib' 2>/dev/null | grep -i x64 | head -1)")
+  [ -d "$ucrt_lib" ] || ucrt_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'ucrt.lib' 2>/dev/null | grep -i x64 | head -1)")
+  local missing=""
+  [ -d "$crt_inc" ] || missing="$missing crt_inc"
+  [ -d "$ucrt_inc" ] || missing="$missing ucrt_inc"
+  [ -d "$um_inc" ] || missing="$missing um_inc"
+  [ -d "$crt_lib" ] || missing="$missing crt_lib"
+  [ -d "$ucrt_lib" ] || missing="$missing ucrt_lib"
+  [ -d "$um_lib" ] || missing="$missing um_lib"
+  if [ -n "$missing" ]; then
+    log "xwin splat layout (first 40 dirs):"
+    find "$XWIN_DIR" -maxdepth 4 -type d 2>/dev/null | head -40
+    die "xwin dirs not found:$missing"
+  fi
 }
 
 stage_icu_win() {
@@ -153,18 +194,10 @@ stage_icu_win() {
     chmod +x "$src/shim/link"
     export PATH="$src/shim:/opt/llvm/bin:$PATH"
 
-    # winsysroot layout discovery: landmarks for the MSVC CRT / ucrt / um dirs
+    # winsysroot layout discovery: canonical VS-layout paths
     local crt_inc ucrt_inc um_inc shared_inc
     local crt_lib ucrt_lib um_lib
-    crt_inc=$(win_find_dir vcruntime.h)
-    ucrt_inc=$(win_find_dir corecrt.h)
-    um_inc=$(win_find_dir windows.h)
-    shared_inc=$(win_find_dir sqltypes.h)
-    crt_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'libcmt.lib' | grep -i 'x64' | head -1)")
-    ucrt_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'ucrt.lib' | grep -i 'x64' | head -1)")
-    um_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'kernel32.lib' | grep -i 'x64' | head -1)")
-    [ -n "$crt_inc" ] && [ -n "$ucrt_inc" ] && [ -n "$um_inc" ] || die "xwin include dirs not found"
-    [ -n "$crt_lib" ] && [ -n "$ucrt_lib" ] && [ -n "$um_lib" ] || die "xwin lib dirs not found"
+    win_sysroot_paths
     log "xwin: crt_inc=$crt_inc ucrt_inc=$ucrt_inc um_inc=$um_inc"
 
     # stage 1: host build (icupkg/pkgdata/genrb run on the build machine)
