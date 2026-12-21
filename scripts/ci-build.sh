@@ -159,6 +159,7 @@ stage_source() {
   git checkout -- .
   git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
   git apply "$REPO/patches/0003-clangcl-march-prefix.patch"
+  git apply "$REPO/patches/0004-webkit-local-windows-cross.patch"
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version
