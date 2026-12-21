@@ -1,9 +1,6 @@
 name: build
 
 on:
-  # watchdog: keep rebuilding until the pipeline is green (remove once green)
-  schedule:
-    - cron: "41 */2 * * *"
   workflow_dispatch:
     inputs:
       mode:
