@@ -105,47 +105,37 @@ stage_webkit() {
 
 # Directory layout helpers for the xwin winsysroot-style splat (Visual Studio
 # layout: `VC/Tools/MSVC/<ver>`, `Windows Kits/10`, lowercase include/lib —
-# see config.ts detectWindowsSysroot). Canonical globs first, find -L fallback.
-win_dir_first() { # glob-pattern → first existing dir
-  local d
-  d=$(ls -d $1 2>/dev/null | head -1)
-  [ -n "$d" ] && printf '%s\n' "$d"
-}
-
-win_find_dir() { # file-name → its directory (follows symlinks, any case)
-  local hit
-  hit=$(find -L "$XWIN_DIR" -iname "$1" 2>/dev/null | head -1)
-  [ -n "$hit" ] && dirname "$hit"
-}
-
+# see config.ts detectWindowsSysroot). Pure-bash globbing (nullglob): no ls
+# exit codes under set -e, and paths with spaces stay quoted.
 win_sysroot_paths() { # sets crt_inc ucrt_inc um_inc shared_inc crt_lib ucrt_lib um_lib
-  local sdk="$XWIN_DIR/Windows Kits/10" msvc
-  msvc=$(win_dir_first "$XWIN_DIR/VC/Tools/MSVC/*/")
-  [ -n "$msvc" ] || die "MSVC dir not found in the xwin splat"
-  crt_inc="$msvc/include"
-  ucrt_inc=$(win_dir_first "$sdk/include/*/ucrt")
-  um_inc=$(win_dir_first "$sdk/include/*/um")
-  shared_inc=$(win_dir_first "$sdk/include/*/shared")
-  crt_lib="$msvc/lib/x64"
-  ucrt_lib=$(win_dir_first "$sdk/lib/*/ucrt/x64")
-  um_lib=$(win_dir_first "$sdk/lib/*/um/x64")
-  # fall back to a content search (case/symlink tolerant)
-  [ -d "$crt_inc" ] || crt_inc=$(win_find_dir vcruntime.h)
-  [ -d "$um_inc" ] || um_inc=$(win_find_dir Windows.h)
-  [ -d "$ucrt_inc" ] || ucrt_inc=$(win_find_dir corecrt.h)
-  [ -d "$crt_lib" ] || crt_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'libcmt.lib' 2>/dev/null | grep -i x64 | head -1)")
-  [ -d "$um_lib" ] || um_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'kernel32.lib' 2>/dev/null | grep -i x64 | head -1)")
-  [ -d "$ucrt_lib" ] || ucrt_lib=$(dirname "$(find -L "$XWIN_DIR" -iname 'ucrt.lib' 2>/dev/null | grep -i x64 | head -1)")
+  shopt -s nullglob
+  local sdk="$XWIN_DIR/Windows Kits/10"
+  local msvcs=("$XWIN_DIR"/VC/Tools/MSVC/*/)
+  local msvc="${msvcs[0]:-}"
+  local ucrt_incs=("$sdk"/include/*/ucrt)
+  local um_incs=("$sdk"/include/*/um)
+  local shared_incs=("$sdk"/include/*/shared)
+  local crt_libs=("$msvc"/lib/x64)
+  local ucrt_libs=("$sdk"/lib/*/ucrt/x64)
+  local um_libs=("$sdk"/lib/*/um/x64)
+  shopt -u nullglob
+  crt_inc="${msvc:+$msvc/include}"
+  ucrt_inc="${ucrt_incs[0]:-}"
+  um_inc="${um_incs[0]:-}"
+  shared_inc="${shared_incs[0]:-}"
+  crt_lib="${crt_libs[0]:-}"
+  ucrt_lib="${ucrt_libs[0]:-}"
+  um_lib="${um_libs[0]:-}"
   local missing=""
-  [ -d "$crt_inc" ] || missing="$missing crt_inc"
-  [ -d "$ucrt_inc" ] || missing="$missing ucrt_inc"
-  [ -d "$um_inc" ] || missing="$missing um_inc"
-  [ -d "$crt_lib" ] || missing="$missing crt_lib"
-  [ -d "$ucrt_lib" ] || missing="$missing ucrt_lib"
-  [ -d "$um_lib" ] || missing="$missing um_lib"
+  [ -n "$crt_inc" ] && [ -f "$crt_inc/vcruntime.h" ] || missing="$missing crt_inc"
+  [ -n "$ucrt_inc" ] && [ -f "$ucrt_inc/corecrt.h" ] || missing="$missing ucrt_inc"
+  [ -n "$um_inc" ] && [ -f "$um_inc/Windows.h" -o -f "$um_inc/windows.h" ] || missing="$missing um_inc"
+  [ -n "$crt_lib" ] && [ -f "$crt_lib/libcmt.lib" ] || missing="$missing crt_lib"
+  [ -n "$ucrt_lib" ] && [ -f "$ucrt_lib/ucrt.lib" ] || missing="$missing ucrt_lib"
+  [ -n "$um_lib" ] && [ -f "$um_lib/kernel32.lib" ] || missing="$missing um_lib"
   if [ -n "$missing" ]; then
-    log "xwin splat layout (first 40 dirs):"
-    find "$XWIN_DIR" -maxdepth 4 -type d 2>/dev/null | head -40
+    log "xwin splat top-level layout:"
+    find "$XWIN_DIR" -maxdepth 3 -type d 2>/dev/null | head -30 || true
     die "xwin dirs not found:$missing"
   fi
 }
@@ -171,21 +161,26 @@ stage_icu_win() {
     rm -rf "$src" && mkdir -p "$src"
     local tgz="$src/icu4c-$version-sources.tgz"
     if [ ! -f "$tgz" ]; then
-      curl -fsSL -o "$tgz.partial" \
-        "https://github.com/unicode-org/icu/releases/download/release-$version/icu4c-$version-sources.tgz"
-      echo "$sha256  $tgz.partial" | sha256sum --check --quiet
+      curl -fsSL --retry 3 -o "$tgz.partial" \
+        "https://github.com/unicode-org/icu/releases/download/release-$version/icu4c-$version-sources.tgz" \
+        || die "icu $version source download failed"
+      echo "$sha256  $tgz.partial" | sha256sum --check --quiet \
+        || die "icu source sha256 mismatch (expected $sha256)"
       mv "$tgz.partial" "$tgz"
     fi
-    echo "$sha256  $tgz" | sha256sum --check --quiet
     mkdir -p "$src/icu"
-    tar -xf "$tgz" -C "$src/icu" --strip-components=1 --no-same-owner
+    tar -xf "$tgz" -C "$src/icu" --strip-components=1 --no-same-owner \
+      || die "icu source extraction failed"
 
     # the same patches upstream ships the prebuilt with: the weak per-item
     # zstd decompression hook (the prebuilt sicudt.lib data depends on it)
     # and the decnum allocation-failure fix
-    patch -s -p1 -d "$src/icu" < "$WORK/webkit/icu/udata-decompress-hook.patch"
-    [ -f "$WORK/webkit/icu/decnum-allocation-failure.patch" ] \
-      && patch -s -p1 -d "$src/icu" < "$WORK/webkit/icu/decnum-allocation-failure.patch" || true
+    patch -p1 -d "$src/icu" < "$WORK/webkit/icu/udata-decompress-hook.patch" \
+      || die "udata-decompress-hook patch failed"
+    if [ -f "$WORK/webkit/icu/decnum-allocation-failure.patch" ]; then
+      patch -p1 -d "$src/icu" < "$WORK/webkit/icu/decnum-allocation-failure.patch" \
+        || die "decnum-allocation-failure patch failed"
+    fi
 
     # ICU's configure for non-GNU compilers insists that `link` is MS
     # link.exe; coreutils' link(1) trips the check. Shadow it with lld-link.
