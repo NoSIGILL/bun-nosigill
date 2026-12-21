@@ -84,10 +84,14 @@ stage_build() {
   df_h
   ls -la "$out_dir" | head -20
 
+  # The windows release profile ships a single exe (bun-profile.exe, the
+  # symbol-rich build — no stripped bun.exe twin on windows-cross)
   local bin
-  bin=$(find "$out_dir" -maxdepth 1 -type f -name 'bun*.exe' | head -1)
-  [ -n "$bin" ] || { find build -maxdepth 3 -type f -name '*.exe' | head -20; die "bun.exe not found"; }
-  echo "$bin" > "$WORK/bun-win-path.txt"
+  bin=$(find "$out_dir" -maxdepth 1 -type f -name 'bun.exe' | head -1)
+  [ -n "$bin" ] || bin=$(find "$out_dir" -maxdepth 1 -type f -name 'bun-profile.exe' | head -1)
+  [ -n "$bin" ] || { find build -maxdepth 3 -type f -name '*.exe' | head -20; die "bun exe not found"; }
+  # absolute path: the stage step runs from the repo root, not $WORK/bun
+  echo "$PWD/$bin" > "$WORK/bun-win-path.txt"
   file "$bin"
   log "built: $bin"
 }
@@ -96,6 +100,7 @@ stage_stage() {
   local bin
   bin=$(cat "$WORK/bun-win-path.txt")
   mkdir -p "$WORK/out-win"
+  # ship as plain bun.exe (upstream's windows zip also calls the binary bun.exe)
   cp "$bin" "$WORK/out-win/bun.exe"
   file "$WORK/out-win/bun.exe" > "$WORK/out-win/binary-info.txt"
   grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 \
