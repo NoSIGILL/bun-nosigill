@@ -160,6 +160,7 @@ stage_source() {
   git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
   git apply "$REPO/patches/0003-clangcl-march-prefix.patch"
   git apply "$REPO/patches/0004-webkit-local-windows-cross.patch"
+  git apply "$REPO/patches/0005-webkit-icu-staged-skip.patch"
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version

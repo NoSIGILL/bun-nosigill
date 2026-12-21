@@ -326,6 +326,9 @@ stage_build() {
   rustup target add x86_64-pc-windows-msvc
   export WINDOWS_SYSROOT="$XWIN_DIR"
   export BUN_WEBKIT_PATH="$WORK/webkit"
+  # patch 0005: tells bun's graph the ICU pwsh/msbuild step is a no-op here —
+  # the full cross-built ICU is already staged at wk.B/icu below
+  export NOSIGILL_ICU_STAGED=1
 
   export BUN_BUILD_CACHE_DIR="$WORK/build-cache"
   mkdir -p "$BUN_BUILD_CACHE_DIR"

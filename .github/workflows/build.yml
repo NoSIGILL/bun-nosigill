@@ -210,6 +210,16 @@ jobs:
             tail -n 120 "$f" || true
           done
 
+      - name: Upload build logs (failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-windows
+          path: |
+            .nosigill/*.log
+            .nosigill/icu-win-src/*.log
+          if-no-files-found: ignore
+
       - name: xwin (MSVC SDK) cache (save)
         if: '!cancelled()'
         continue-on-error: true

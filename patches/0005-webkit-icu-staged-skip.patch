@@ -1,0 +1,16 @@
+--- a/scripts/build/deps/webkit.ts
++++ b/scripts/build/deps/webkit.ts
+@@ -951,6 +951,13 @@
+     return [];
+   }
+   if (!cfg.windows) return [];
++  // NoSIGILL (0005): the pwsh/msbuild ICU step is a Windows-host path. On the
++  // linux cross host it cannot run, and a fresh runner has no build history
++  // to prove the pre-staged outputs fresh, so it would run and die with 127
++  // (no pwsh). NOSIGILL_ICU_STAGED=1 means ci-build-windows.sh already staged
++  // the complete two-stage cross ICU build (-march=x86-64) at builtIcuDir:
++  // icuLibs/icuIncludes below point at the staged files, nothing left to do.
++  if (process.env.NOSIGILL_ICU_STAGED === "1") return [];
+   const script = join(wk.W, "build-icu.ps1");
+   const libs = [...data, ...code];
+   gen(wk, {
