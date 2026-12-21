@@ -32,7 +32,7 @@ WEBKIT_REPO="https://github.com/oven-sh/WebKit"
 
 log() { printf '\n\033[1;35m== nosigill-win: %s ==\033[0m\n' "$*"; }
 die() { printf '\033[1;31mwin: %s\033[0m\n' "$*" >&2; exit 1; }
-df_h() { df -h "$WORK" | tail -1 | awk '{print "  disk: "$3" used, "$4" free"}'; }
+df_h() { df -h "$WORK" | tail -n 1 | awk '{print "  disk: "$3" used, "$4" free"}'; }
 
 cmd="${1:-build}"
 mkdir -p "$WORK"
@@ -141,6 +141,31 @@ win_sysroot_paths() { # sets crt_inc ucrt_inc um_inc shared_inc crt_lib ucrt_lib
     find "$XWIN_DIR" -maxdepth 3 -type d 2>/dev/null | head -30 || true
     die "xwin dirs not found:$missing"
   fi
+  # autoconf and make word-split $CFLAGS / $LIB at whitespace, so no path that
+  # ends up in them may contain a space — but the SDK lives in 'Windows Kits'.
+  # Route the SDK side through a space-free symlink; the CRT side is clean.
+  local sdk2="$XWIN_DIR/sdk10"
+  ln -sfn "$sdk" "$sdk2"
+  shopt -s nullglob
+  local ucrt_incs2=("$sdk2"/Include/*/ucrt "$sdk2"/include/*/ucrt)
+  local um_incs2=("$sdk2"/Include/*/um "$sdk2"/include/*/um)
+  local shared_incs2=("$sdk2"/Include/*/shared "$sdk2"/include/*/shared)
+  local ucrt_libs2=("$sdk2"/Lib/*/ucrt/x64 "$sdk2"/lib/*/ucrt/x64)
+  local um_libs2=("$sdk2"/Lib/*/um/x64 "$sdk2"/lib/*/um/x64)
+  shopt -u nullglob
+  ucrt_inc="${ucrt_incs2[0]:-}"
+  um_inc="${um_incs2[0]:-}"
+  shared_inc="${shared_incs2[0]:-}"
+  ucrt_lib="${ucrt_libs2[0]:-}"
+  um_lib="${um_libs2[0]:-}"
+  local missing2=""
+  [ -d "$ucrt_inc" ] || missing2="$missing2 ucrt_inc"
+  [ -d "$um_inc" ] || missing2="$missing2 um_inc"
+  [ -d "$ucrt_lib" ] || missing2="$missing2 ucrt_lib"
+  [ -d "$um_lib" ] || missing2="$missing2 um_lib"
+  if [ -n "$missing2" ]; then
+    die "space-free sdk symlink globs empty:$missing2 (sdk2=$sdk2)"
+  fi
 }
 
 stage_icu_win() {
@@ -215,7 +240,7 @@ stage_icu_win() {
       && CC=clang CXX=clang++ "$src/icu/source/runConfigureICU" Linux \
            --enable-static --disable-shared --disable-samples --disable-tests --disable-extras \
       && make -j"${BUILD_JOBS:-4}" > "$src/host-make.log" 2>&1) \
-      || { tail -40 "$src/host-make.log" >&2; die "ICU host build failed"; }
+      || { tail -n 40 "$src/host-make.log" >&2; die "ICU host build failed"; }
     [ -x "$host/bin/pkgdata" ] || die "ICU host tools missing"
 
     # stage 2: cross build — clang's GNU driver targeting *-pc-windows-msvc
@@ -240,7 +265,13 @@ stage_icu_win() {
       && sed -i 's/-std=c++11/-std=c++17/' icudefs.mk \
       && make -j"${BUILD_JOBS:-4}" THREADSCPPFLAGS= THREADSCFLAGS= THREADSCXXFLAGS= \
            > "$src/target-make.log" 2>&1) \
-      || { tail -60 "$src/target-configure.log" "$src/target-make.log" 2>&1 || true; die "ICU cross build failed"; }
+      || { echo "--- target-configure.log (tail) ---" >&2
+           tail -n 40 "$src/target-configure.log" >&2 || true
+           echo "--- target-make.log (tail) ---" >&2
+           tail -n 80 "$src/target-make.log" >&2 || true
+           echo "--- error lines ---" >&2
+           grep -n -E "error:|Error [0-9]|\\*\\*\\*" "$src/target-configure.log" "$src/target-make.log" 2>/dev/null | head -30 >&2 || true
+           die "ICU cross build failed"; }
     [ -f "$build/lib/libsicuuc.a" ] || die "libsicuuc.a not produced"
     [ -f "$build/lib/libsicuin.a" ] || die "libsicuin.a not produced"
 
@@ -302,12 +333,12 @@ stage_build() {
   set +e
   bun scripts/build.ts --profile=release --os=windows --arch=x64 \
     --baseline=on --canary=off --webkit=local --build-dir="$out_dir" \
-    -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build-win.log" | tail -5
+    -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build-win.log" | tail -n 5
   local rc=$?
   set -e
   if [ "$rc" -ne 0 ]; then
     log "windows build failed (exit $rc) — last 150 lines of build-win.log:"
-    tail -150 "$WORK/build-win.log" || true
+    tail -n 150 "$WORK/build-win.log" || true
     exit "$rc"
   fi
   df_h

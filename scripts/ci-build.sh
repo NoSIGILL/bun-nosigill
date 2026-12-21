@@ -27,7 +27,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 log() { printf '\n\033[1;34m== nosigill: %s ==\033[0m\n' "$*"; }
 die() { printf '\033[1;31mnosigill: %s\033[0m\n' "$*" >&2; exit 1; }
-df_h() { df -h / | tail -1; }
+df_h() { df -h / | tail -n 1; }
 
 stage_toolchain() {
   log "apt dependencies"
@@ -219,7 +219,7 @@ stage_icu() {
   bash scripts/build/hardened-icu.sh "$WORK/webkit/icu" "$out" \
     clang clang++ llvm-ar -march=x86-64 --sysroot=/opt/linux-sysroot-glibc \
     > "$WORK/icu-build.log" 2>&1 \
-    || { tail -40 "$WORK/icu-build.log"; die "ICU build failed"; }
+    || { tail -n 40 "$WORK/icu-build.log"; die "ICU build failed"; }
   cp "$out/lib/libicuuc.a" "$out/lib/libicui18n.a" "$root/lib/"
 
   log "libicudata.a from the pinned WebKit prebuilt (data, not code)"
@@ -271,12 +271,12 @@ stage_build() {
   set +e
   bun scripts/build.ts --profile="$profile" --baseline=on --canary=off \
     --build-dir="$out_dir" "${webkit_flag[@]}" \
-    -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -5
+    -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -n 5
   local rc=$?
   set -e
   if [ "$rc" -ne 0 ]; then
     log "build failed (exit $rc) — last 150 lines of build.log:"
-    tail -150 "$WORK/build.log" || true
+    tail -n 150 "$WORK/build.log" || true
     exit "$rc"
   fi
   df_h
@@ -316,7 +316,7 @@ stage_stage() {
   log "build the floored static checker (scripts/verify-baseline-static)"
   cargo build --release --manifest-path scripts/verify-baseline-static/Cargo.toml \
     > "$WORK/checker-build.log" 2>&1 \
-    || { tail -30 "$WORK/checker-build.log"; die "checker build failed"; }
+    || { tail -n 30 "$WORK/checker-build.log"; die "checker build failed"; }
 
   cd "$WORK"
   mkdir -p out
@@ -331,7 +331,7 @@ stage_stage() {
   cp bun/scripts/verify-baseline-static/target/release/verify-baseline-static out/
   [ -f static-scan.log ] && cp static-scan.log out/ || true
   cp bun-commit.txt webkit-version.txt out/
-  objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1 > out/glibc-floor.txt
+  objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -n 1 > out/glibc-floor.txt
   objdump -T out/bun | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV > out/glibc-symbols.txt
   file out/bun > out/binary-info.txt
   ls -la out/

@@ -87,6 +87,16 @@ jobs:
       - name: Build bun (SSE2 floor)
         run: bash scripts/ci-build.sh build
 
+      - name: Diagnostics (dump build logs on failure)
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in "$GITHUB_WORKSPACE"/.nosigill/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f (tail) ====="
+            tail -n 120 "$f" || true
+          done
+
       # save caches explicitly: actions/cache's own post step is post-if:
       # success() and skips saving when a later step fails
       - name: ccache cache (save)
@@ -181,6 +191,17 @@ jobs:
 
       - name: Build bun for windows-x64 (cross, LOCAL WebKit at the SSE2 floor)
         run: bash scripts/ci-build-windows.sh build
+
+      - name: Diagnostics (dump build logs on failure)
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in "$GITHUB_WORKSPACE"/.nosigill/*.log \
+                   "$GITHUB_WORKSPACE"/.nosigill/icu-win-src/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f (tail) ====="
+            tail -n 120 "$f" || true
+          done
 
       - name: xwin (MSVC SDK) cache (save)
         if: '!cancelled()'

@@ -70,7 +70,7 @@ qemu_probe() { # label, binary, cpu-model
   elif [ "$rc" -eq 132 ]; then
     echo "  [$label | $cpu] SIGILL — in_asm trace tail (faulting block):"
     qemu-x86_64 -cpu "$cpu" -d in_asm -D /tmp/qtrace.log "$bin" --version >/dev/null 2>&1 || true
-    tail -12 /tmp/qtrace.log || true
+    tail -n 12 /tmp/qtrace.log || true
   else
     echo "  [$label | $cpu] exit $rc: $out"
   fi
