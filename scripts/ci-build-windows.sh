@@ -251,8 +251,9 @@ stage_icu_win() {
     webkit_version=$(cat "$WORK/webkit-version.txt")
     wk_pre="$src/prebuilt"
     mkdir -p "$wk_pre"
-    curl -fsSL -o "$src/wk-win.tar.gz" \
-      "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-windows-x64.tar.gz"
+    curl -fsSL --retry 5 -o "$src/wk-win.tar.gz" \
+      "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-windows-x64.tar.gz" \
+      || die "prebuilt webkit tarball download failed"
     tar xzf "$src/wk-win.tar.gz" -C "$wk_pre" --wildcards '*/lib/sicudt.lib'
     local sicudt
     sicudt=$(find "$wk_pre" -name sicudt.lib | head -1)

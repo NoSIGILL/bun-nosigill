@@ -60,12 +60,32 @@ stage_toolchain() {
   ln -sf /opt/llvm/bin/llvm-ar /usr/local/bin/llvm-ar
 
   log "rustup (the pinned nightly is installed by the build itself)"
-  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-    | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
+  local rc=1 i
+  for i in 1 2 3; do
+    if curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null; then
+      rc=0
+      break
+    fi
+    rc=$?
+    log "rustup install attempt $i failed (exit $rc) — retrying in 10s"
+    sleep 10
+  done
+  [ "$rc" -eq 0 ] || die "rustup install failed after 3 attempts"
   "$HOME/.cargo/bin/rustc" --version
 
   log "bun (the build scripts are driven by bun)"
-  curl -fsSL https://bun.sh/install | bash >/dev/null
+  rc=1
+  for i in 1 2 3; do
+    if curl -fsSL https://bun.sh/install | bash >/dev/null; then
+      rc=0
+      break
+    fi
+    rc=$?
+    log "bun install attempt $i failed (exit $rc) — retrying in 10s"
+    sleep 10
+  done
+  [ "$rc" -eq 0 ] || die "bun install failed after 3 attempts"
   export PATH="$HOME/.bun/bin:$PATH"
   bun --version
   df_h
