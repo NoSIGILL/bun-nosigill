@@ -152,7 +152,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v2
+          key: xwin-splat-v3
 
       - name: Toolchain (LLVM 23.1.1, rustup, bun)
         run: bash scripts/ci-build.sh toolchain
@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v2
+          key: xwin-splat-v3
 
       - name: Stage artifacts
         run: bash scripts/ci-build-windows.sh stage

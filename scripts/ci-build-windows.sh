@@ -44,11 +44,15 @@ stage_xwin() {
     fi
   fi
   mkdir -p "$XWIN_DIR"
-  # ~1.3GB download from Microsoft; splat into the VS layout bun's build
-  # expects. xwin's download cache (./.xwin-cache) is CWD-relative and its
-  # unpack step uses rename(2), which fails cross-device — the workspace is
-  # a bind mount — so run xwin from /opt (same filesystem as $XWIN_DIR).
-  (cd /opt && xwin --accept-license splat --output "$XWIN_DIR")
+  # bun's cross-build expects an xwin splat in winsysroot style (the VS/SDK
+  # directory layout bun's config.ts locates). Exact flags come from bun's
+  # own error hint. xwin's download cache (./.xwin-cache) is CWD-relative
+  # and uses rename(2), which fails cross-device — the workspace is a bind
+  # mount — so run xwin from /opt (same filesystem as $XWIN_DIR).
+  (cd /opt && xwin --accept-license --arch x86_64 \
+     --sdk-version 10.0.26100 --crt-version 14.44.17.14 \
+     splat --use-winsysroot-style --preserve-ms-arch-notation \
+     --include-debug-libs --output "$XWIN_DIR")
   touch "$XWIN_DIR/.splatted"
   df_h
 }
@@ -57,6 +61,7 @@ stage_build() {
   export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
   [ -d "$WORK/bun/.git" ] || die "run the source stage first (ci-build.sh source)"
   rustup target add x86_64-pc-windows-msvc
+  export WINDOWS_SYSROOT="$XWIN_DIR"
 
   export BUN_BUILD_CACHE_DIR="$WORK/build-cache"
   mkdir -p "$BUN_BUILD_CACHE_DIR"
