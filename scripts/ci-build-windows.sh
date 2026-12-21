@@ -4,14 +4,31 @@
 # clang --target + an xwin splat of the MSVC CRT/STL + Windows SDK, expected
 # at /opt/xwin (scripts/build/config.ts: locateWindowsSysroot).
 #
-# The prebuilt WebKit tarball (bun-webkit-windows-x64, bundled ICU .libs) is
-# used for this first milestone. Its AOT stubs are compiled at upstream's
-# floor (POPCNT) — the local-WebKit-for-Windows follow-up closes that gap.
+# v2 — LOCAL WebKit at the SSE2 floor (the prebuilt WebKit is compiled at
+# upstream's Nehalem floor: its simdutf has no fallback kernel, so bun's
+# startup gate aborts on pre-SSE4.2 CPUs, and its JSC/WTF code SIGILLs there).
+# What the release really needs is the same recipe as the Linux build: JSC
+# compiled from source with -march=x86-64. bun's build compiles a local
+# WebKit checkout itself (scripts/build/deps/webkit.ts parses WebKit's
+# CMakeLists file lists and compiles them in bun's own graph, with full
+# Windows support: /clang: flags, offlineasm --platform=Windows, WIN32
+# conditions), so the stages below only provide its inputs:
+#
+#   webkit  clone oven-sh/WebKit at bun's pinned autobuild tag + the AOT
+#           popcnt->SWAR patch (as the Linux build does)
+#   icu     ICU for windows-x64 at the SSE2 floor, two-stage cross build
+#           (upstream WebKit Dockerfile.windows recipe: host tools, then
+#           clang's GNU driver --target=x86_64-pc-windows-msvc producing
+#           COFF), staged where bun's build expects to find it. The data
+#           table (sicudt.lib) comes from the pinned prebuilt tarball —
+#           pure data, no code, floor-independent.
+#   build   bun scripts/build.ts --webkit=local (JSC compiled here, SSE2 floor)
 set -euo pipefail
 
 REPO="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
 WORK="$REPO/.nosigill"
 XWIN_DIR="${XWIN_DIR:-/opt/xwin}"
+WEBKIT_REPO="https://github.com/oven-sh/WebKit"
 
 log() { printf '\n\033[1;35m== nosigill-win: %s ==\033[0m\n' "$*"; }
 die() { printf '\033[1;31mwin: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -57,22 +74,192 @@ stage_xwin() {
   df_h
 }
 
+stage_webkit() {
+  [ -d "$WORK/bun/.git" ] || die "run the source stage first (ci-build.sh source)"
+  local webkit_version aot_asm
+  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1)
+  [ -n "$webkit_version" ] || die "webkit autobuild version not found in webkit.ts"
+  echo "$webkit_version" > "$WORK/webkit-version.txt"
+
+  if [ ! -d "$WORK/webkit/Source/WTF" ]; then
+    log "clone WebKit source @ $webkit_version (local build — the prebuilt libraries are compiled at the Nehalem floor)"
+    rm -rf "$WORK/webkit"
+    git clone --depth 1 --branch "$webkit_version" "$WEBKIT_REPO.git" "$WORK/webkit"
+    rm -rf "$WORK/webkit/.git"
+  fi
+  # NoSIGILL WebKit patch: the AOT LLInt countBits macro takes `popcntq`
+  # on x86_64 (SIGILL on SSE2-only CPUs); patch it to the SWAR sequence.
+  # The offlineasm parser rejects non-ASCII bytes in .asm files, so the patch
+  # must stay ASCII-only.
+  aot_asm="$WORK/webkit/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm"
+  if grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
+    log "WebKit already patched (cached checkout)"
+  elif grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
+    log "apply the NoSIGILL WebKit patch (AOT countBits: SWAR instead of popcnt)"
+    patch -d "$WORK/webkit" -p1 --quiet < "$REPO/patches/0002-webkit-aot-swar-countbits.patch"
+  else
+    die "WebKit checkout holds an unrecognized state — delete the webkit cache"
+  fi
+  df_h
+}
+
+# Directory layout helpers for the xwin winsysroot-style splat: find the
+# include/lib dirs by their landmark files instead of hardcoding versions.
+win_find_dir() { # file-name → its directory
+  find "$XWIN_DIR" -type f -name "$1" 2>/dev/null | head -1 | xargs -r dirname
+}
+
+stage_icu_win() {
+  export PATH="/opt/llvm/bin:$PATH"
+  command -v clang >/dev/null || die "LLVM 23 not found (run the toolchain stage)"
+  [ -d "$WORK/webkit/Source/WTF" ] || die "run the webkit stage first"
+
+  local icu_out="$WORK/icu-win"   # cached build output (libs + headers)
+  if [ -f "$icu_out/lib/icuuc.lib" ] && [ -f "$icu_out/lib/icuin.lib" ] && [ -f "$icu_out/lib/sicudt.lib" ]; then
+    log "ICU (windows, SSE2 floor) already built (cached)"
+  else
+    log "build ICU for windows-x64 at the SSE2 floor (two-stage cross, upstream Dockerfile.windows recipe)"
+    local icu_json="$WORK/webkit/icu/source.json"
+    [ -f "$icu_json" ] || die "$icu_json not found"
+    local version sha256
+    version=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$icu_json")
+    sha256=$(sed -n 's/.*"sha256": "\(.*\)".*/\1/p' "$icu_json")
+    [ -n "$version" ] || die "icu version not parsed from source.json"
+
+    local src="$WORK/icu-win-src"
+    rm -rf "$src" && mkdir -p "$src"
+    local tgz="$src/icu4c-$version-sources.tgz"
+    if [ ! -f "$tgz" ]; then
+      curl -fsSL -o "$tgz.partial" \
+        "https://github.com/unicode-org/icu/releases/download/release-$version/icu4c-$version-sources.tgz"
+      echo "$sha256  $tgz.partial" | sha256sum --check --quiet
+      mv "$tgz.partial" "$tgz"
+    fi
+    echo "$sha256  $tgz" | sha256sum --check --quiet
+    mkdir -p "$src/icu"
+    tar -xf "$tgz" -C "$src/icu" --strip-components=1 --no-same-owner
+
+    # the same patches upstream ships the prebuilt with: the weak per-item
+    # zstd decompression hook (the prebuilt sicudt.lib data depends on it)
+    # and the decnum allocation-failure fix
+    patch -s -p1 -d "$src/icu" < "$WORK/webkit/icu/udata-decompress-hook.patch"
+    [ -f "$WORK/webkit/icu/decnum-allocation-failure.patch" ] \
+      && patch -s -p1 -d "$src/icu" < "$WORK/webkit/icu/decnum-allocation-failure.patch" || true
+
+    # ICU's configure for non-GNU compilers insists that `link` is MS
+    # link.exe; coreutils' link(1) trips the check. Shadow it with lld-link.
+    mkdir -p "$src/shim"
+    printf '#!/bin/sh\nexec lld-link "$@"\n' > "$src/shim/link"
+    chmod +x "$src/shim/link"
+    export PATH="$src/shim:/opt/llvm/bin:$PATH"
+
+    # winsysroot layout discovery: landmarks for the MSVC CRT / ucrt / um dirs
+    local crt_inc ucrt_inc um_inc shared_inc
+    local crt_lib ucrt_lib um_lib
+    crt_inc=$(win_find_dir vcruntime.h)
+    ucrt_inc=$(win_find_dir corecrt.h)
+    um_inc=$(win_find_dir windows.h)
+    shared_inc=$(win_find_dir sqltypes.h)
+    crt_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'libcmt.lib' | grep -i 'x64' | head -1)")
+    ucrt_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'ucrt.lib' | grep -i 'x64' | head -1)")
+    um_lib=$(dirname "$(find "$XWIN_DIR" -type f -name 'kernel32.lib' | grep -i 'x64' | head -1)")
+    [ -n "$crt_inc" ] && [ -n "$ucrt_inc" ] && [ -n "$um_inc" ] || die "xwin include dirs not found"
+    [ -n "$crt_lib" ] && [ -n "$ucrt_lib" ] && [ -n "$um_lib" ] || die "xwin lib dirs not found"
+    log "xwin: crt_inc=$crt_inc ucrt_inc=$ucrt_inc um_inc=$um_inc"
+
+    # stage 1: host build (icupkg/pkgdata/genrb run on the build machine)
+    local host="$src/host"
+    mkdir -p "$host"
+    (cd "$host" \
+      && CC=clang CXX=clang++ "$src/icu/source/runConfigureICU" Linux \
+           --enable-static --disable-shared --disable-samples --disable-tests --disable-extras \
+      && make -j"${BUILD_JOBS:-4}" > "$src/host-make.log" 2>&1) \
+      || { tail -40 "$src/host-make.log" >&2; die "ICU host build failed"; }
+    [ -x "$host/bin/pkgdata" ] || die "ICU host tools missing"
+
+    # stage 2: cross build — clang's GNU driver targeting *-pc-windows-msvc
+    # gives autoconf a Unix-style command line while emitting MSVC-ABI COFF
+    # objects, at the NoSIGILL SSE2 floor.
+    local build="$src/target" IMSVC
+    IMSVC="-isystem $crt_inc -isystem $ucrt_inc -isystem $um_inc"
+    [ -n "$shared_inc" ] && IMSVC="$IMSVC -isystem $shared_inc"
+    mkdir -p "$build"
+    (cd "$build" \
+      && export LIB="$crt_lib;$ucrt_lib;$um_lib" \
+      && export CC=clang CXX=clang++ AR=llvm-ar RANLIB=llvm-ranlib \
+      && export CFLAGS="--target=x86_64-pc-windows-msvc $IMSVC -O2 -DU_STATIC_IMPLEMENTATION -D_MT -march=x86-64" \
+      && export CXXFLAGS="--target=x86_64-pc-windows-msvc $IMSVC -O2 -DU_STATIC_IMPLEMENTATION -D_MT -march=x86-64" \
+      && export LDFLAGS="--target=x86_64-pc-windows-msvc -fuse-ld=lld" \
+      && "$src/icu/source/configure" --host=x86_64-w64-mingw32 \
+           --with-cross-build="$host" \
+           --enable-static --disable-shared --disable-samples --disable-tests \
+           --disable-extras --disable-tools --with-data-packaging=static \
+           ac_cv_c_compiler_gnu=yes ac_cv_cxx_compiler_gnu=yes \
+           > "$src/target-configure.log" 2>&1 \
+      && sed -i 's/-std=c++11/-std=c++17/' icudefs.mk \
+      && make -j"${BUILD_JOBS:-4}" THREADSCPPFLAGS= THREADSCFLAGS= THREADSCXXFLAGS= \
+           > "$src/target-make.log" 2>&1) \
+      || { tail -60 "$src/target-configure.log" "$src/target-make.log" 2>&1 || true; die "ICU cross build failed"; }
+    [ -f "$build/lib/libsicuuc.a" ] || die "libsicuuc.a not produced"
+    [ -f "$build/lib/libsicuin.a" ] || die "libsicuin.a not produced"
+
+    # the data table is pure data (no code) — take it from the pinned
+    # prebuilt tarball: it is the same ICU version, already filtered and
+    # zstd-repacked by upstream, with the dict symbols bun expects.
+    local webkit_version wk_pre
+    webkit_version=$(cat "$WORK/webkit-version.txt")
+    wk_pre="$src/prebuilt"
+    mkdir -p "$wk_pre"
+    curl -fsSL -o "$src/wk-win.tar.gz" \
+      "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-windows-x64.tar.gz"
+    tar xzf "$src/wk-win.tar.gz" -C "$wk_pre" --wildcards '*/lib/sicudt.lib'
+    local sicudt
+    sicudt=$(find "$wk_pre" -name sicudt.lib | head -1)
+    [ -n "$sicudt" ] || die "sicudt.lib not found in the prebuilt tarball"
+
+    rm -rf "$icu_out"
+    mkdir -p "$icu_out/lib" "$icu_out/include"
+    cp "$build/lib/libsicuuc.a" "$icu_out/lib/icuuc.lib"
+    cp "$build/lib/libsicuin.a" "$icu_out/lib/icuin.lib"
+    cp "$sicudt" "$icu_out/lib/sicudt.lib"
+    cp -r "$src/icu/source/common/unicode" "$icu_out/include/"
+    cp "$src/icu/source/i18n/unicode/"*.h "$icu_out/include/unicode/"
+    rm -rf "$src"
+    df_h
+  fi
+
+  # stage where bun's build expects its ICU (wk.B/icu in deps/webkit.ts):
+  # the ICU build graph step sees its outputs already present and skips the
+  # pwsh/build-icu.ps1 path (which needs a Windows host).
+  local out_deps="$WORK/bun/build/release-windows-x64/deps/WebKit/icu"
+  mkdir -p "$out_deps/lib" "$out_deps/include"
+  cp "$icu_out/lib/"*.lib "$out_deps/lib/"
+  cp -r "$icu_out/include/unicode" "$out_deps/include/"
+  ls -la "$out_deps/lib"
+}
+
 stage_build() {
   export PATH="/opt/llvm/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$PATH"
   [ -d "$WORK/bun/.git" ] || die "run the source stage first (ci-build.sh source)"
+  [ -d "$WORK/webkit/Source/WTF" ] || die "run the webkit stage first"
   rustup target add x86_64-pc-windows-msvc
   export WINDOWS_SYSROOT="$XWIN_DIR"
+  export BUN_WEBKIT_PATH="$WORK/webkit"
 
   export BUN_BUILD_CACHE_DIR="$WORK/build-cache"
   mkdir -p "$BUN_BUILD_CACHE_DIR"
   cd "$WORK/bun"
 
+  # make sure the pre-built ICU is in place before the graph runs
+  [ -f "build/release-windows-x64/deps/WebKit/icu/lib/icuuc.lib" ] \
+    || die "ICU not staged (run the icu stage first)"
+
   local out_dir="build/release-windows-x64"
-  log "cross-build bun for windows-x64 (release, prebuilt WebKit, SSE2 floor flags)"
+  log "cross-build bun for windows-x64 (release, LOCAL WebKit at the SSE2 floor)"
   df_h
   set +e
   bun scripts/build.ts --profile=release --os=windows --arch=x64 \
-    --baseline=on --canary=off --webkit=prebuilt --build-dir="$out_dir" \
+    --baseline=on --canary=off --webkit=local --build-dir="$out_dir" \
     -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build-win.log" | tail -5
   local rc=$?
   set -e
@@ -110,7 +297,9 @@ stage_stage() {
 
 case "$cmd" in
   xwin) stage_xwin ;;
-  build) stage_xwin; stage_build ;;
+  webkit) stage_webkit ;;
+  icu) stage_icu_win ;;
+  build) stage_xwin; stage_webkit; stage_icu_win; stage_build ;;
   stage) stage_stage ;;
-  *) echo "usage: $0 {xwin|build|stage}" >&2; exit 2 ;;
+  *) echo "usage: $0 {xwin|webkit|icu|build|stage}" >&2; exit 2 ;;
 esac

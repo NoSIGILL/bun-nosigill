@@ -1,0 +1,15 @@
+diff --git a/scripts/build/flags.ts b/scripts/build/flags.ts
+--- a/scripts/build/flags.ts
++++ b/scripts/build/flags.ts
+@@ -103,7 +103,10 @@
+     // NoSIGILL: floor lowered from Nehalem (SSE4.2) to the original x86-64
+     // baseline (SSE2), so the binary also runs on pre-Nehalem CPUs without
+     // SSSE3/SSE4.1/SSE4.2/POPCNT (Core 2, K10, Phenom II, Pentium D…).
+-    flag: "-march=x86-64",
++    // clang-cl does not take a bare -march= (the ARM64 entry above uses the
++    // /clang: prefix for the same reason); rust.ts's rustCpuTargetFlags parses
++    // both spellings, so -Ctarget-cpu stays x86-64 on the Rust side.
++    flag: c => (c.windows ? "/clang:-march=x86-64" : "-march=x86-64"),
+     when: c => c.x64,
+     desc: "x64: original x86-64 baseline (SSE2) — NoSIGILL floor",
+   },

@@ -135,9 +135,10 @@ stage_source() {
     git clone --depth 1 --branch "$BUN_REF" https://github.com/oven-sh/bun.git "$WORK/bun"
   fi
   cd "$WORK/bun"
-  log "apply the NoSIGILL patch"
+  log "apply the NoSIGILL patches"
   git checkout -- .
   git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
+  git apply "$REPO/patches/0003-clangcl-march-prefix.patch"
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version

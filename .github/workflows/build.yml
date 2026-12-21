@@ -155,6 +155,22 @@ jobs:
           path: /opt/xwin
           key: xwin-splat-v3
 
+      - name: WebKit source cache (restore)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/webkit
+          key: webkit-${{ env.BUN_REF }}
+          restore-keys: |
+            webkit-${{ env.BUN_REF }}-
+
+      - name: ICU (windows, SSE2 floor) cache (restore)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/icu-win
+          key: icu-win-v1-${{ env.BUN_REF }}
+          restore-keys: |
+            icu-win-v1-${{ env.BUN_REF }}-
+
       - name: Toolchain (LLVM 23.1.1, rustup, bun)
         run: bash scripts/ci-build.sh toolchain
 
@@ -163,7 +179,7 @@ jobs:
           NOSIGILL_MODE: fast
         run: bash scripts/ci-build.sh source
 
-      - name: Build bun for windows-x64 (cross, prebuilt WebKit)
+      - name: Build bun for windows-x64 (cross, LOCAL WebKit at the SSE2 floor)
         run: bash scripts/ci-build-windows.sh build
 
       - name: xwin (MSVC SDK) cache (save)
@@ -174,8 +190,23 @@ jobs:
           path: /opt/xwin
           key: xwin-splat-v3
 
+      - name: ICU (windows, SSE2 floor) cache (save)
+        if: '!cancelled()'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.nosigill/icu-win
+          key: icu-win-v1-${{ env.BUN_REF }}
+
       - name: Stage artifacts
         run: bash scripts/ci-build-windows.sh stage
+
+      - name: PE ISA scan (informational)
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y -qq --no-install-recommends python3-pip >/dev/null
+          pip3 install --quiet pefile capstone
+          python3 tools/scan_pe_isa.py .nosigill/out-win/bun.exe | tee .nosigill/out-win/isa-scan-pe.txt
 
       - name: Upload windows artifact
         uses: actions/upload-artifact@v4
@@ -185,6 +216,7 @@ jobs:
           path: |
             .nosigill/out-win/bun.exe
             .nosigill/out-win/binary-info.txt
+            .nosigill/out-win/isa-scan-pe.txt
             .nosigill/out-win/webkit-version.txt
 
   verify-windows:
