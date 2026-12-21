@@ -1,6 +1,9 @@
 name: build
 
 on:
+  # watchdog: keep rebuilding until the pipeline is green (remove once green)
+  schedule:
+    - cron: "41 */2 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -25,6 +28,10 @@ on:
 permissions:
   contents: write  # release publishing (gh release create in ci-verify.sh)
   actions: read    # download-artifact queries the Artifacts API
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   BUN_REF: ${{ github.event.inputs.bun_ref || 'bun-v1.5.0' }}
