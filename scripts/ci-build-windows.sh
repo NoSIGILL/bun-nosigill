@@ -25,10 +25,12 @@ stage_xwin() {
   apt-get update -qq >/dev/null 2>&1 || true
   apt-get install -y -qq --no-install-recommends nasm file >/dev/null
 
-  if [ -d "$XWIN_DIR/crt" ] && [ -d "$XWIN_DIR/sdk" ]; then
+  if [ -f "$XWIN_DIR/.splatted" ]; then
     log "xwin splat already present (cached)"
     return
   fi
+  # a partially-splatted dir (previous cross-device failure) must not be reused
+  rm -rf "$XWIN_DIR"
   log "install the xwin tool (downloads MSVC CRT/STL + Windows SDK)"
   if ! command -v xwin >/dev/null 2>&1; then
     local url
@@ -42,8 +44,12 @@ stage_xwin() {
     fi
   fi
   mkdir -p "$XWIN_DIR"
-  # ~1.3GB download from Microsoft; splat into the VS layout bun's build expects
-  xwin --accept-license splat --output "$XWIN_DIR"
+  # ~1.3GB download from Microsoft; splat into the VS layout bun's build
+  # expects. --cache-dir must share the filesystem with $XWIN_DIR: xwin moves
+  # files with rename(2), which fails cross-device (the workspace is a bind
+  # mount), so the download cache goes to /opt as well.
+  xwin --accept-license splat --output "$XWIN_DIR" --cache-dir /opt/xwin-dl
+  touch "$XWIN_DIR/.splatted"
   df_h
 }
 

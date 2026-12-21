@@ -152,7 +152,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v1
+          key: xwin-splat-v2
 
       - name: Toolchain (LLVM 23.1.1, rustup, bun)
         run: bash scripts/ci-build.sh toolchain
@@ -171,7 +171,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v1
+          key: xwin-splat-v2
 
       - name: Stage artifacts
         run: bash scripts/ci-build-windows.sh stage
@@ -189,7 +189,7 @@ jobs:
   verify-windows:
     name: "verify-windows (native smoke on windows runner)"
     needs: build-windows
-    if: always() && needs.build-windows.result != 'skipped'
+    if: always() && (needs.build-windows.result != 'skipped') && (github.event.inputs.verify_from_run == '')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

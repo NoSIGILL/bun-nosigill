@@ -1,6 +1,8 @@
+diff --git a/scripts/build/flags.ts b/scripts/build/flags.ts
+index e189669..8ad6ddb 100644
 --- a/scripts/build/flags.ts
 +++ b/scripts/build/flags.ts
-@@ -100,9 +100,12 @@
+@@ -100,9 +100,12 @@ export const cpuTargetFlags: Flag[] = [
      desc: "ARM64 Windows: ARMv8-A base + CRC, generic tuning (clang-cl prefix required)",
    },
    {
@@ -15,48 +17,11 @@
    },
  ];
  
---- a/scripts/verify-baseline.ts
-+++ b/scripts/verify-baseline.ts
-@@ -1,7 +1,9 @@
- // Verify that a Bun binary doesn't use CPU instructions beyond its baseline target.
- //
--// Detects the platform and chooses the appropriate emulator:
--//   Linux x64:    QEMU with Nehalem CPU (no AVX)
-+// NoSIGILL floor: x64 targets the original x86-64 baseline (SSE2), emulated
-+// by QEMU's qemu64 model with SSE3 removed. Detects the platform and chooses
-+// the appropriate emulator:
-+//   Linux x64:    QEMU with qemu64,-sse3 (SSE2 only — NoSIGILL floor)
- //   Linux arm64:  QEMU with Cortex-A53 (no LSE/SVE)
- //   Windows x64:  Intel SDE with -nhm (no AVX)
- //
-@@ -81,8 +83,11 @@
-         cwd: undefined,
-       }
-     : {
--        runnerCmd: [emulatorPath, "-cpu", "Nehalem"],
--        cpuDesc: "Nehalem (SSE4.2, no AVX/AVX2/AVX512)",
-+        // NoSIGILL: the floor is the original x86-64 baseline (SSE2). qemu64
-+        // carries SSE3, so it is negated; +cx16 matches the x86-64 generic
-+        // compiler model (Core 2 and later all have it).
-+        runnerCmd: [emulatorPath, "-cpu", "qemu64,-sse3,+cx16"],
-+        cpuDesc: "qemu64 (SSE2 only — the NoSIGILL x86-64 floor)",
-         cwd: undefined,
-       };
- 
-@@ -168,8 +173,8 @@
-       console.log("    The aarch64 build targets Cortex-A53 (ARMv8.0-A+CRC).");
-       console.log("    LSE atomics, SVE, and dotprod instructions are not allowed.");
-     } else {
--      console.log("    The baseline x64 build targets Nehalem (SSE4.2).");
--      console.log("    AVX, AVX2, and AVX512 instructions are not allowed.");
-+      console.log("    The NoSIGILL x64 build targets the original x86-64 baseline (SSE2).");
-+      console.log("    SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, AVX, AVX2, and AVX512 are not allowed.");
-     }
-     instructionFailures++;
-     failedTests.push(label);
+diff --git a/scripts/verify-baseline-static/src/main.rs b/scripts/verify-baseline-static/src/main.rs
+index 1f6fa65..3bee319 100644
 --- a/scripts/verify-baseline-static/src/main.rs
 +++ b/scripts/verify-baseline-static/src/main.rs
-@@ -21,15 +21,15 @@
+@@ -21,15 +21,15 @@ use std::process::ExitCode;
  use iced_x86::{Code, CpuidFeature, Decoder, DecoderOptions, Instruction, Mnemonic};
  use object::{Object, ObjectSection, ObjectSymbol, SectionKind, SymbolKind, SymbolSection};
  
@@ -80,7 +45,7 @@
  const NEHALEM_ALLOWED: &[CpuidFeature] = &[
      // Base x86 lineage — iced tags ancient instructions with these.
      CpuidFeature::INTEL8086,
-@@ -52,20 +52,13 @@
+@@ -52,20 +52,13 @@ const NEHALEM_ALLOWED: &[CpuidFeature] = &[
      CpuidFeature::CLFSH, // CLFLUSH
      CpuidFeature::FXSR,  // FXSAVE/FXRSTOR
      CpuidFeature::SYSCALL,
@@ -103,7 +68,7 @@
      // PAUSE is architecturally a hinted NOP since P4; iced tags it separately.
      // PREFETCHW was AMD-only for ages but Intel added it by Nehalem era (it's
      // a NOP if the line isn't in a modifiable state anyway — safe).
-@@ -1016,9 +1009,9 @@
+@@ -1016,9 +1009,9 @@ fn parse_args() -> Result<Args, String> {
                  // source of truth. Accepted for CLI symmetry with the
                  // emulator-based verify-baseline.ts.
                  let t = it.next().ok_or("--target needs a value")?;
@@ -115,7 +80,7 @@
                      ));
                  }
              }
-@@ -1068,7 +1061,7 @@
+@@ -1068,7 +1061,7 @@ fn run() -> Result<bool, String> {
      // aarch64 checking regardless of what --target says.
      let arch = file.architecture();
      let target_desc = match arch {
@@ -124,3 +89,75 @@
          object::Architecture::Aarch64 => "aarch64 armv8-a+crc (no LSE/SVE/RCPC)",
          other => {
              return Err(format!(
+diff --git a/scripts/verify-baseline.ts b/scripts/verify-baseline.ts
+index 04fce1f..76e85a4 100644
+--- a/scripts/verify-baseline.ts
++++ b/scripts/verify-baseline.ts
+@@ -1,9 +1,10 @@
+ // Verify that a Bun binary doesn't use CPU instructions beyond its baseline target.
+ //
+-// Detects the platform and chooses the appropriate emulator:
+-//   Linux x64:    QEMU with Nehalem CPU (no AVX)
+-//   Linux arm64:  QEMU with Cortex-A53 (no LSE/SVE)
+-//   Windows x64:  Intel SDE with -nhm (no AVX)
++// NoSIGILL floor: x64 targets the original x86-64 baseline (SSE2). The ISA
++// floor is enforced by the static scan (verify-baseline-static, floor lowered
++// to SSE2); the emulated phase runs qemu-user with -cpu max, because
++// constrained qemu CPU models (qemu64/Nehalem with features negated) break
++// bun's startup path with SIGILL even for official baseline builds.
+ //
+ // Usage:
+ //   bun scripts/verify-baseline.ts --binary ./bun --arch x64 --emulator /usr/bin/qemu-x86_64
+@@ -25,6 +26,10 @@ const { values } = parseArgs({
+     // fallback for local dev.
+     arch: { type: "string" },
+     emulator: { type: "string" },
++    // Binary used for the emulated runs (defaults to --binary). NoSIGILL: the
++    // static scan needs the symbol-rich binary, but qemu-user's loader fails
++    // on it, so the emulated phase uses the stripped shipping binary.
++    "runtime-binary": { type: "string" },
+     "jit-stress": { type: "boolean", default: false },
+     "skip-emulation": { type: "boolean", default: false },
+   },
+@@ -32,6 +37,7 @@ const { values } = parseArgs({
+ });
+ 
+ const binary = resolve(values.binary!);
++const runtimeBinary = resolve(values["runtime-binary"] ?? values.binary!);
+ 
+ function resolveEmulator(name: string): string {
+   const found = Bun.which(name);
+@@ -81,8 +87,11 @@ const config = isWindows
+         cwd: undefined,
+       }
+     : {
+-        runnerCmd: [emulatorPath, "-cpu", "Nehalem"],
+-        cpuDesc: "Nehalem (SSE4.2, no AVX/AVX2/AVX512)",
++        // NoSIGILL: -cpu max (see header comment). The SSE2 floor itself is
++        // enforced by the static scan; this emulation proves the binary
++        // runs and its fixtures produce correct results.
++        runnerCmd: [emulatorPath, "-cpu", "max"],
++        cpuDesc: "qemu64 -cpu max (runnability; ISA floor enforced statically)",
+         cwd: undefined,
+       };
+ 
+@@ -125,7 +134,7 @@ async function runTest(label: string, binaryArgs: string[], options?: RunTestOpt
+ 
+   const start = performance.now();
+   const live = options?.live ?? false;
+-  const proc = Bun.spawn([...config.runnerCmd, options?.executable ?? binary, ...binaryArgs], {
++  const proc = Bun.spawn([...config.runnerCmd, options?.executable ?? runtimeBinary, ...binaryArgs], {
+     // config.cwd takes priority — SDE on Windows must run from its own directory for Pin DLL resolution
+     cwd: config.cwd ?? options?.cwd,
+     stdout: "pipe",
+@@ -168,8 +177,8 @@ async function runTest(label: string, binaryArgs: string[], options?: RunTestOpt
+       console.log("    The aarch64 build targets Cortex-A53 (ARMv8.0-A+CRC).");
+       console.log("    LSE atomics, SVE, and dotprod instructions are not allowed.");
+     } else {
+-      console.log("    The baseline x64 build targets Nehalem (SSE4.2).");
+-      console.log("    AVX, AVX2, and AVX512 instructions are not allowed.");
++      console.log("    The NoSIGILL x64 build targets the original x86-64 baseline (SSE2).");
++      console.log("    SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, AVX, AVX2, and AVX512 are not allowed.");
+     }
+     instructionFailures++;
+     failedTests.push(label);

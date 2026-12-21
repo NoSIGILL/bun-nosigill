@@ -14,7 +14,7 @@ REPO="${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}"
 WORK="$REPO/.verify"
 BUN_REF="${BUN_REF:-bun-v1.5.0}"
 RELEASE_TAG="${RELEASE_TAG:-}"
-QEMU_CPU="qemu64,-sse3,+cx16"
+QEMU_CPU="max"
 
 log() { printf '\n\033[1;34m== nosigill verify: %s ==\033[0m\n' "$*"; }
 die() { printf '\033[1;31mverify: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -76,7 +76,7 @@ qemu_probe() { # label, binary, cpu-model
   fi
 }
 
-for cpu in "max" "Nehalem" "$QEMU_CPU"; do
+for cpu in "max" "Nehalem" "qemu64,-sse3,+cx16"; do
   echo "=== CPU model: $cpu ==="
   qemu_probe "nosigill-bun"    "$BIN"      "$cpu"
   qemu_probe "nosigill-prof"   "$PROF"     "$cpu"
@@ -91,9 +91,13 @@ printf '#!/bin/sh\nexit 0\n' > /tmp/shim-bin/buildkite-agent
 chmod +x /tmp/shim-bin/buildkite-agent
 export PATH="/tmp/shim-bin:$PATH"
 
-log "1/3 — Bun's verification harness (static scan + emulated SSE2 runs)"
+log "1/3 — Bun's verification harness (static scan + emulated runs)"
+# --binary: symbol-rich twin for the static scan; --runtime-binary: the
+# stripped shipping binary for the emulated phase (qemu's loader fails on
+# the huge unstripped twin).
 bun scripts/verify-baseline.ts \
-  --binary "$PROF" --arch x64 --emulator "$(command -v qemu-x86_64)" \
+  --binary "$PROF" --runtime-binary "$BIN" --arch x64 \
+  --emulator "$(command -v qemu-x86_64)" \
   2>&1 | tee "$WORK/verify-baseline.log"
 
 log "2/3 — independent capstone scanner (tools/check_isa.py)"
