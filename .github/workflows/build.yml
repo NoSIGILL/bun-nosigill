@@ -275,8 +275,13 @@ jobs:
 
   verify:
     name: "verify (SSE2 emulation, capstone cross-check, release)"
-    needs: build
-    if: always() && (github.event.inputs.mode != 'fast') && (needs.build.result == 'success' || github.event.inputs.verify_from_run != '')
+    needs:
+      - build
+      - build-windows
+    if: >-
+      always() && (github.event.inputs.mode != 'fast') &&
+      (needs.build.result == 'success' || github.event.inputs.verify_from_run != '') &&
+      (needs.build-windows.result == 'skipped' || needs.build-windows.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -304,3 +309,4 @@ jobs:
         run: bash scripts/ci-verify.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFY_FROM_RUN: ${{ github.event.inputs.verify_from_run }}

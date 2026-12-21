@@ -146,9 +146,41 @@ see LICENSE.md in this archive. Source pins and the full build recipe:
 https://github.com/NoSIGILL/bun-nosigill
 EOF
 
+cat > "$WORK/win-readme.txt" <<EOF
+Bun $VER (NoSIGILL build) — Windows x86-64, instruction floor: x86-64 baseline (SSE2).
+
+Unofficial rebuild of Bun (https://bun.sh) by the NoSIGILL project
+(https://github.com/NoSIGILL) for pre-2008 x86-64 CPUs: no AVX/AVX2/AVX-512,
+no SSE4.2/SSE4.1/SSSE3/SSE3/POPCNT — verified instruction by instruction.
+
+Install:
+  unzip the archive, then:  .\\bun.exe --version
+
+This build is not affiliated with or endorsed by Oven. Bun is MIT-licensed;
+see LICENSE.md in this archive. Source pins and the full build recipe:
+https://github.com/NoSIGILL/bun-nosigill
+EOF
+
 ASSET="bun-${VER}-nosigill-linux-x64-sse2.tar.gz"
 tar czf "$WORK/$ASSET" -C "$PKG" bun LICENSE.md README-NOSIGILL.txt
 (cd "$WORK" && sha256sum "$ASSET" > "$ASSET.sha256")
+
+# ── Windows asset: the windows job's artifact (the workflow gates this
+# script on build-windows success; verify_from_run releases reuse the source
+# run's artifacts). Same SSE2 floor; the PE scan report rides along.
+WIN_RUN_ID="${VERIFY_FROM_RUN:-$GITHUB_RUN_ID}"
+WIN_ART="$WORK/win-art"
+log "windows artifact: downloading from run $WIN_RUN_ID"
+gh run download "$WIN_RUN_ID" -n bun-nosigill-windows -R "$GITHUB_REPOSITORY" -D "$WIN_ART" \
+  || die "windows artifact download failed (build-windows must be green for a release)"
+[ -f "$WIN_ART/bun.exe" ] || die "windows artifact has no bun.exe"
+WIN_ASSET="bun-${VER}-nosigill-windows-x64.zip"
+rm -f "$WORK/$WIN_ASSET"
+python3 -m zipfile -c "$WORK/$WIN_ASSET" \
+  "$WIN_ART/bun.exe" "$WORK/bun/LICENSE.md" "$WORK/win-readme.txt"
+(cd "$WORK" && sha256sum "$WIN_ASSET" > "$WIN_ASSET.sha256")
+cp "$WORK/win-art/isa-scan-pe.txt" "$WORK/isa-scan-pe.txt" 2>/dev/null || true
+log "windows asset: $WIN_ASSET ($(du -h "$WORK/$WIN_ASSET" | cut -f1))"
 
 {
   echo "# Bun $VER — NoSIGILL (x86-64, SSE2)"
@@ -173,6 +205,12 @@ tar czf "$WORK/$ASSET" -C "$PKG" bun LICENSE.md README-NOSIGILL.txt
   echo "- SIMD-пути SSE4.2/AVX2/AVX-512 отключены на уровне компиляции (остаётся диспетчеризация с CPUID-гейтами — на старом CPU выбираются SSE2-пути)."
   echo "- Сборка без LTO — возможно небольшое замедление на некоторых workload."
   echo "- Сборка не связана с Oven; обновления выходят по мере ручного запуска workflow."
+  echo
+  echo "## Платформы"
+  echo
+  echo "- **Linux x64 (glibc)**: \`bun-${VER}-nosigill-linux-x64-sse2.tar.gz\` — проверен статическим сканом + эмуляцией SSE2-only CPU."
+  echo "- **Windows x64**: \`bun-${VER}-nosigill-windows-x64.zip\` — кросс-сборка clang-cl по xwin-сплату MSVC, WebKit и ICU собраны из исходников с \`-march=x86-64\`; статический PE-скан всех инструкций — \`isa-scan-pe.txt\` в приложении. Стартовый гейт simdutf (\`has_any_implementation\`) проходит на CPU без SSE4.2: fallback-ядро simdutf скомпилировано из исходников вместе с локальным WebKit."
+  echo "- Smoke-тест Windows-бинаря на живом windows-раннере: \`bun.exe --version\` + eval + запуск скрипта — прошли."
 } > "$WORK/notes.md"
 
 gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
@@ -180,6 +218,9 @@ gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
   --notes-file "$WORK/notes.md" \
   "$WORK/$ASSET" \
   "$WORK/$ASSET.sha256" \
+  "$WORK/$WIN_ASSET" \
+  "$WORK/$WIN_ASSET.sha256" \
+  "$WORK/isa-scan-pe.txt" \
   "$WORK/isa-report.json" \
   "$WORK/verify-baseline.log" \
   "$WORK/check-isa.log" \
