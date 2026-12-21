@@ -1,11 +1,5 @@
 name: build
 
-# contents:write — release publishing (gh release create in ci-verify.sh);
-# actions:read — artifact downloads (download-artifact queries the Artifacts API)
-permissions:
-  contents: write
-  actions: read
-
 on:
   workflow_dispatch:
     inputs:
@@ -29,7 +23,8 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: write  # release publishing (gh release create in ci-verify.sh)
+  actions: read    # download-artifact queries the Artifacts API
 
 env:
   BUN_REF: ${{ github.event.inputs.bun_ref || 'bun-v1.5.0' }}
