@@ -184,6 +184,7 @@ stage_icu_win() {
   fi
 
   local icu_out="$WORK/icu-win"   # cached build output (libs + headers)
+  local icu_cached=0
   if [ -f "$icu_out/lib/icuuc.lib" ] && [ -f "$icu_out/lib/icuin.lib" ] && [ -f "$icu_out/lib/sicudt.lib" ]; then
     # the cached sicudt must carry the symbol bun's Rust crate references
     # (icudt79_dat — pkgdata's suffixed icudt79l_dat does NOT satisfy it);
@@ -191,11 +192,13 @@ stage_icu_win() {
     export PATH="/opt/llvm/bin:$PATH"
     if llvm-nm "$icu_out/lib/sicudt.lib" 2>/dev/null | grep -qw "icudt79_dat"; then
       log "ICU (windows, SSE2 floor) already built (cached, sicudt symbol verified)"
-      return
+      icu_cached=1
+    else
+      log "cached sicudt.lib lacks icudt79_dat (pre-repack cache) — rebuilding ICU"
+      rm -rf "$icu_out"
     fi
-    log "cached sicudt.lib lacks icudt79_dat (pre-repack cache) — rebuilding ICU"
-    rm -rf "$icu_out"
   fi
+  if [ "$icu_cached" = 0 ]; then
   log "build ICU for windows-x64 at the SSE2 floor (two-stage cross, upstream Dockerfile.windows recipe)"
   local icu_json="$WORK/webkit/icu/source.json"
     [ -f "$icu_json" ] || die "$icu_json not found"
@@ -336,10 +339,12 @@ stage_icu_win() {
     cp "$src/icu/source/i18n/unicode/"*.h "$icu_out/include/unicode/"
     rm -rf "$src"
     df_h
+  fi
 
   # stage where bun's build expects its ICU (wk.B/icu in deps/webkit.ts):
   # the ICU build graph step sees its outputs already present and skips the
-  # pwsh/build-icu.ps1 path (which needs a Windows host).
+  # pwsh/build-icu.ps1 path (which needs a Windows host). ALWAYS runs — also
+  # on the cache-hit path.
   local out_deps="$WORK/bun/build/release-windows-x64/deps/WebKit/icu"
   mkdir -p "$out_deps/lib" "$out_deps/include"
   cp "$icu_out/lib/"*.lib "$out_deps/lib/"
