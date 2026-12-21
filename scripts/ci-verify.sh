@@ -176,8 +176,9 @@ gh run download "$WIN_RUN_ID" -n bun-nosigill-windows -R "$GITHUB_REPOSITORY" -D
 [ -f "$WIN_ART/bun.exe" ] || die "windows artifact has no bun.exe"
 WIN_ASSET="bun-${VER}-nosigill-windows-x64.zip"
 rm -f "$WORK/$WIN_ASSET"
+cp "$WORK/win-readme.txt" "$WORK/README-NOSIGILL.txt"
 python3 -m zipfile -c "$WORK/$WIN_ASSET" \
-  "$WIN_ART/bun.exe" "$WORK/bun/LICENSE.md" "$WORK/win-readme.txt"
+  "$WIN_ART/bun.exe" "$WORK/bun/LICENSE.md" "$WORK/README-NOSIGILL.txt"
 (cd "$WORK" && sha256sum "$WIN_ASSET" > "$WIN_ASSET.sha256")
 cp "$WORK/win-art/isa-scan-pe.txt" "$WORK/isa-scan-pe.txt" 2>/dev/null || true
 log "windows asset: $WIN_ASSET ($(du -h "$WORK/$WIN_ASSET" | cut -f1))"
