@@ -129,6 +129,89 @@ jobs:
         if: env.MODE != 'fast'
         run: bash scripts/ci-build.sh scan
 
+  build-windows:
+    name: "build (windows-x64 cross, SSE2 floor)"
+    if: github.event.inputs.mode != 'fast' && github.event.inputs.verify_from_run == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    container:
+      image: ubuntu:22.04
+    env:
+      BUILD_JOBS: "4"
+    steps:
+      - name: git for checkout
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null
+
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: xwin (MSVC SDK) cache (restore)
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/xwin
+          key: xwin-splat-v1
+
+      - name: Toolchain (LLVM 23.1.1, rustup, bun)
+        run: bash scripts/ci-build.sh toolchain
+
+      - name: Sources (bun @ ${{ env.BUN_REF }}, no WebKit clone)
+        env:
+          NOSIGILL_MODE: fast
+        run: bash scripts/ci-build.sh source
+
+      - name: Build bun for windows-x64 (cross, prebuilt WebKit)
+        run: bash scripts/ci-build-windows.sh build
+
+      - name: xwin (MSVC SDK) cache (save)
+        if: '!cancelled()'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/xwin
+          key: xwin-splat-v1
+
+      - name: Stage artifacts
+        run: bash scripts/ci-build-windows.sh stage
+
+      - name: Upload windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-nosigill-windows
+          if-no-files-found: error
+          path: |
+            .nosigill/out-win/bun.exe
+            .nosigill/out-win/binary-info.txt
+            .nosigill/out-win/webkit-version.txt
+
+  verify-windows:
+    name: "verify-windows (native smoke on windows runner)"
+    needs: build-windows
+    if: always() && needs.build-windows.result != 'skipped'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-nosigill-windows
+          path: artifact
+
+      - name: Smoke (version + eval + script run)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "artifact/bun.exe"
+          "binary: $exe"
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "bun --version failed ($LASTEXITCODE)" }
+          & $exe -e "console.log('NoSIGILL windows eval smoke:', 40 + 2)"
+          if ($LASTEXITCODE -ne 0) { throw "bun -e failed ($LASTEXITCODE)" }
+          Set-Content -Path smoke.js -Value "console.log('NoSIGILL windows run smoke:', 6 * 7)"
+          & $exe run smoke.js
+          if ($LASTEXITCODE -ne 0) { throw "bun run failed ($LASTEXITCODE)" }
+
   verify:
     name: "verify (SSE2 emulation, capstone cross-check, release)"
     needs: build

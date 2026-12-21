@@ -49,16 +49,38 @@ if ! command -v bun >/dev/null 2>&1; then
 fi
 bun --version
 
-log "0/3 — emulated sanity diagnostics (both CPU models, full output)"
-# qemu64 is a synthetic model; bun may behave differently on a realistic
-# model with the same floor. Run --version under BOTH and show everything.
-for cpu in "$QEMU_CPU" "Nehalem,-sse3,-ssse3,-sse4.1,-sse4.2,-popcnt"; do
-  echo "--- qemu -cpu $cpu: bun --version ---"
-  qemu-x86_64 -cpu "$cpu" "$BIN" --version 2>&1 || echo "(exit $?)"
-  echo "--- qemu -cpu $cpu: bun-profile --version ---"
-  qemu-x86_64 -cpu "$cpu" "$PROF" --version 2>&1 || echo "(exit $?)"
-  echo "--- qemu -cpu $cpu: bun -e 'console.log(40+2)' ---"
-  qemu-x86_64 -cpu "$cpu" "$BIN" -e 'console.log("eval:", 40 + 2)' 2>&1 || echo "(exit $?)"
+log "0/3 — emulated diagnostics matrix (our bun vs official baseline control)"
+# Control: the OFFICIAL baseline bun under the same emulators. If official
+# bun also SIGILLs under a model, that model is unusable for bun, not a
+# floor violation. Downloaded once into the workspace (survives re-runs).
+OFFICIAL="$WORK/official-bun"
+if [ ! -x "$OFFICIAL" ]; then
+  curl -fsSL -o /tmp/off.zip \
+    "https://github.com/oven-sh/bun/releases/download/${BUN_REF}/bun-linux-x64-baseline.zip"
+  python3 -m zipfile -e /tmp/off.zip /tmp/off
+  cp "$(find /tmp/off -type f -name bun | head -1)" "$OFFICIAL" && chmod +x "$OFFICIAL"
+fi
+echo "official control: $("$OFFICIAL" --version 2>&1)"
+
+qemu_probe() { # label, binary, cpu-model
+  local label="$1" bin="$2" cpu="$3" out rc=0
+  out=$(qemu-x86_64 -cpu "$cpu" "$bin" --version 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  [$label | $cpu] OK: $out"
+  elif [ "$rc" -eq 132 ]; then
+    echo "  [$label | $cpu] SIGILL — in_asm trace tail (faulting block):"
+    qemu-x86_64 -cpu "$cpu" -d in_asm -D /tmp/qtrace.log "$bin" --version >/dev/null 2>&1 || true
+    tail -12 /tmp/qtrace.log || true
+  else
+    echo "  [$label | $cpu] exit $rc: $out"
+  fi
+}
+
+for cpu in "max" "Nehalem" "$QEMU_CPU"; do
+  echo "=== CPU model: $cpu ==="
+  qemu_probe "nosigill-bun"    "$BIN"      "$cpu"
+  qemu_probe "nosigill-prof"   "$PROF"     "$cpu"
+  qemu_probe "official-baseline" "$OFFICIAL" "$cpu"
 done
 
 # verify-baseline.ts's annotate() calls Buildkite's CLI (buildkite-agent),
