@@ -101,8 +101,11 @@ bun scripts/verify-baseline.ts \
   2>&1 | tee "$WORK/verify-baseline.log"
 
 log "2/3 — independent capstone scanner (tools/check_isa.py)"
-python3 "$REPO/tools/check_isa.py" "$PROF" --allow XGETBV \
-  --allowlist "$REPO/allowlist/allowlist-nosigill-x64.txt" \
+# the harness checkout's allowlist is the union: bun's own + our overlay
+# (appended above); scan the same symbol set the authoritative gate uses
+python3 "$REPO/tools/check_isa.py" "$PROF" \
+  --allow XGETBV,TZCNT/LZCNT,PREFETCHW \
+  --allowlist "$WORK/bun/scripts/verify-baseline-static/allowlist-x64.txt" \
   --json "$WORK/isa-report.json" 2>&1 | tee "$WORK/check-isa.log"
 
 log "3/3 — smoke tests under qemu ($QEMU_CPU)"

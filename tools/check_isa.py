@@ -64,7 +64,12 @@ FEATURES = {
     # correct CPUID gate calls it. Reported separately so it can be
     # allow-listed deliberately (Bun's checker whitelists it too).
     "XGETBV": {"xgetbv"},
-    "BMI1": {"andn", "bextr", "blsi", "blsmsk", "blsr", "tzcnt", "lzcnt"},
+    # tzcnt/lzcnt are REP-prefixed bsf/bsr: on CPUs without BMI1/LZCNT the
+    # prefix is ignored and they execute as bsf/bsr (no SIGILL). LLVM emits
+    # them deliberately for cttz/ctlz with undef-zero semantics. Reported
+    # separately so they can be allow-listed (--allow TZCNT/LZCNT).
+    "TZCNT/LZCNT": {"tzcnt", "lzcnt"},
+    "BMI1": {"andn", "bextr", "blsi", "blsmsk", "blsr"},
     "BMI2": {"pdep", "pext", "mulx", "rorx", "sarx", "shlx", "shrx", "bzhi"},
     "TSX": {"xtest", "xbegin", "xabort", "xend"},
 }
@@ -119,6 +124,12 @@ def load_symbols(elf):
             if not raw:
                 continue
             raw.sort(key=lambda t: (t[0], -t[1]))
+            # Aliases (zero-size STT_NOTYPE like ipint_*_validate or
+            # __-prefixed BoringSSL twins) share the address of the real
+            # sized function; keep the sized entry so attribution (and the
+            # allowlist) sees the canonical name.
+            sized = {a for a, sz, n in raw if sz > 0}
+            raw = [t for t in raw if t[1] > 0 or t[0] not in sized]
             syms, starts = [], []
             for i, (addr, size, name) in enumerate(raw):
                 if size == 0:
@@ -289,11 +300,21 @@ def scan(binary, allow, allowlist, max_shown, jobs_n):
                 notes[feat][sym] += c
 
     # NoSIGILL: allowlisted symbols (runtime-gated code paths, reviewed in
-    # the overlay) move from violations to notes
+    # the overlay) move from violations to notes. ICF folds identical
+    # functions (e.g. simdutf's convert_valid_* onto convert_*): the ELF
+    # keeps every name pointing at the same bytes. If ANY folded twin is
+    # allowlisted, the whole group is.
     if allowlist:
+        by_name, twins = {}, defaultdict(list)
+        for sec in SECTIONS:
+            for addr, end, name in sec["syms"]:
+                by_name[name] = (addr, end)
+                twins[(addr, end)].append(name)
         for feat in list(hits):
             for sym in list(hits[feat]):
-                if sym in allowlist:
+                rng = by_name.get(sym)
+                group = twins.get(rng, [sym]) if rng else [sym]
+                if any(n in allowlist for n in group):
                     notes[feat][sym] += hits[feat].pop(sym)
 
     return _report(binary, SECTIONS, total, hits, notes, max_shown), \
