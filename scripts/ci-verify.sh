@@ -102,6 +102,7 @@ bun scripts/verify-baseline.ts \
 
 log "2/3 — independent capstone scanner (tools/check_isa.py)"
 python3 "$REPO/tools/check_isa.py" "$PROF" --allow XGETBV \
+  --allowlist "$REPO/allowlist/allowlist-nosigill-x64.txt" \
   --json "$WORK/isa-report.json" 2>&1 | tee "$WORK/check-isa.log"
 
 log "3/3 — smoke tests under qemu ($QEMU_CPU)"

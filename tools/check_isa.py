@@ -242,7 +242,7 @@ def make_jobs(chunk_target=6 << 20):
     return jobs
 
 
-def scan(binary, allow, max_shown, jobs_n):
+def scan(binary, allow, allowlist, max_shown, jobs_n):
     with open(binary, "rb") as fh:
         elf = ELFFile(fh)
         if elf.header["e_machine"] != "EM_X86_64":
@@ -288,6 +288,14 @@ def scan(binary, allow, max_shown, jobs_n):
             for sym, c in bysym.items():
                 notes[feat][sym] += c
 
+    # NoSIGILL: allowlisted symbols (runtime-gated code paths, reviewed in
+    # the overlay) move from violations to notes
+    if allowlist:
+        for feat in list(hits):
+            for sym in list(hits[feat]):
+                if sym in allowlist:
+                    notes[feat][sym] += hits[feat].pop(sym)
+
     return _report(binary, SECTIONS, total, hits, notes, max_shown), \
         (1 if hits else 0)
 
@@ -315,14 +323,24 @@ def main():
     ap.add_argument("binary")
     ap.add_argument("--allow", default="",
                     help="comma-separated features to report as notes, not violations")
+    ap.add_argument("--allowlist", default="",
+                    help="file of allowlisted symbol names (one per line, '#' comments); "
+                         "their findings are reported as notes, not violations")
     ap.add_argument("--max-shown", type=int, default=40)
     ap.add_argument("--json", help="write the full report to this file")
     ap.add_argument("--jobs", type=int, default=0,
                     help="worker processes (default: all cores)")
     args = ap.parse_args()
     allow = {f.strip() for f in args.allow.split(",") if f.strip()}
+    allowlist = set()
+    if args.allowlist:
+        with open(args.allowlist) as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].strip()
+                if line:
+                    allowlist.add(line.split()[0])
 
-    report, code = scan(args.binary, allow, args.max_shown, args.jobs)
+    report, code = scan(args.binary, allow, allowlist, args.max_shown, args.jobs)
     if report is None:
         return code
     v_total = sum(v["instructions"] for v in report["violations"].values())

@@ -45,10 +45,10 @@ stage_xwin() {
   fi
   mkdir -p "$XWIN_DIR"
   # ~1.3GB download from Microsoft; splat into the VS layout bun's build
-  # expects. --cache-dir must share the filesystem with $XWIN_DIR: xwin moves
-  # files with rename(2), which fails cross-device (the workspace is a bind
-  # mount), so the download cache goes to /opt as well.
-  xwin --accept-license splat --output "$XWIN_DIR" --cache-dir /opt/xwin-dl
+  # expects. xwin's download cache (./.xwin-cache) is CWD-relative and its
+  # unpack step uses rename(2), which fails cross-device — the workspace is
+  # a bind mount — so run xwin from /opt (same filesystem as $XWIN_DIR).
+  (cd /opt && xwin --accept-license splat --output "$XWIN_DIR")
   touch "$XWIN_DIR/.splatted"
   df_h
 }
