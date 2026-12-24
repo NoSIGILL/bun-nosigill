@@ -78,6 +78,10 @@ stage_webkit() {
   [ -d "$WORK/bun/.git" ] || die "run the source stage first (ci-build.sh source)"
   local webkit_version aot_asm
   webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1)
+  if [ -z "$webkit_version" ]; then
+    webkit_version=$(grep -oE '"[0-9a-f]{40}"' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 | tr -d '"')
+    [ -n "$webkit_version" ] || die "could not extract the WebKit pin from webkit.ts"
+  fi
   [ -n "$webkit_version" ] || die "webkit autobuild version not found in webkit.ts"
   echo "$webkit_version" > "$WORK/webkit-version.txt"
 
@@ -407,8 +411,13 @@ stage_stage() {
   # ship as plain bun.exe (upstream's windows zip also calls the binary bun.exe)
   cp "$bin" "$WORK/out-win/bun.exe"
   file "$WORK/out-win/bun.exe" > "$WORK/out-win/binary-info.txt"
-  grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 \
-    > "$WORK/out-win/webkit-version.txt" || true
+  # prefer the pin recorded at source stage (handles bare-sha pins)
+  if [ -s "$WORK/webkit-version.txt" ]; then
+    cp "$WORK/webkit-version.txt" "$WORK/out-win/webkit-version.txt"
+  else
+    grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 \
+      > "$WORK/out-win/webkit-version.txt" || true
+  fi
   ls -la "$WORK/out-win"
 }
 

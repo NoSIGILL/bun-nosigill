@@ -175,7 +175,13 @@ stage_source() {
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version
+  # bun-v1.4.4 pins WebKit as a bare sha; 1.5.0 uses the autobuild-<sha> form
   webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' scripts/build/deps/webkit.ts | head -1)
+  if [ -z "$webkit_version" ]; then
+    webkit_version=$(grep -oE '"[0-9a-f]{40}"' scripts/build/deps/webkit.ts | head -1 | tr -d '"')
+    [ -n "$webkit_version" ] || die "could not extract the WebKit pin from webkit.ts"
+  fi
+  echo "$webkit_version" | tee "$WORK/webkit-pin.txt" >/dev/null
   echo "$webkit_version" > "$WORK/webkit-version.txt"
   if [ "${NOSIGILL_MODE:-full}" = "fast" ]; then
     log "fast mode: WebKit source not needed (prebuilt WebKit)"
