@@ -1,0 +1,27 @@
+diff --git a/scripts/build/deps/webkit.ts b/scripts/build/deps/webkit.ts
+index 4e2fd93d..f7d50dde 100644
+--- a/scripts/build/deps/webkit.ts
++++ b/scripts/build/deps/webkit.ts
+@@ -367,6 +367,14 @@ export const webkit: Dependency = {
+     };
+ 
+     if (cfg.windows) {
++      // NoSIGILL (0005): the pwsh/msbuild ICU step is a Windows-host path.
++      // NOSIGILL_ICU_STAGED=1 means ci-build-windows.sh already staged the
++      // complete two-stage cross ICU build (-march=x86-64) at icuDir:
++      // the cmake args below point at the staged files, nothing left to do.
++      if (process.env.NOSIGILL_ICU_STAGED === "1") {
++        // skip the preBuild below; args still set below
++      } else
++      {
+       const icu = icuDir(cfg);
+       const srcDir = webkitSrcDir(cfg);
+       // slash(): cmake -D values — see shell.ts.
+@@ -398,6 +406,7 @@ export const webkit: Dependency = {
+         cwd: srcDir,
+         outputs: localIcuLibs(cfg),
+       };
++      }
+     }
+ 
+     return spec;

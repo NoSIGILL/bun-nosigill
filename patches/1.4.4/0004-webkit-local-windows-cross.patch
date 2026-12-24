@@ -1,0 +1,23 @@
+diff --git a/scripts/build/config.ts b/scripts/build/config.ts
+index e32ce311..d4cf0341 100644
+--- a/scripts/build/config.ts
++++ b/scripts/build/config.ts
+@@ -1226,11 +1226,13 @@ export function resolveConfig(partial: PartialConfig, toolchain: Toolchain): Con
+         });
+       }
+     }
+-    if (partial.webkit === "local") {
+-      throw new BuildError("Cross-compiling for Windows requires the prebuilt WebKit (webkit=local needs msbuild)", {
+-        hint: "Drop --webkit=local or build on a Windows host.",
+-      });
+-    }
++    // NoSIGILL (0004): --webkit=local is allowed for windows cross-builds.
++    // bun's own build graph compiles WebKit/JSC itself (offlineasm
++    // --platform=Windows, /clang: flags) - no msbuild involved. The only
++    // msbuild consumer is the ICU pwsh step, which the graph skips when its
++    // outputs already exist (ci-build-windows.sh stages the ICU from a
++    // two-stage cross ICU build at -march=x86-64).
++
+     const llvmArch = arch === "x64" ? "x86_64" : "aarch64";
+     crossTarget = `${llvmArch}-pc-windows-msvc`;
+   }

@@ -35,7 +35,11 @@ if [ ! -d "$WORK/bun/.git" ]; then
 fi
 cd "$WORK/bun"
 git checkout -- .
-git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
+PATCH_DIR="$REPO/patches"
+  case "$BUN_REF" in
+    bun-v1.4.4*) PATCH_DIR="$REPO/patches/1.4.4" ;;
+  esac
+  git apply "$PATCH_DIR/0001-x86-64-sse2-floor.patch"
 cat "$REPO/allowlist/allowlist-nosigill-x64.txt" \
   >> scripts/verify-baseline-static/allowlist-x64.txt || true
 mkdir -p scripts/verify-baseline-static/target/release
@@ -225,6 +229,6 @@ gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
   "$WORK/isa-report.json" \
   "$WORK/verify-baseline.log" \
   "$WORK/check-isa.log" \
-  "$REPO/patches/0001-x86-64-sse2-floor.patch"
+  "$PATCH_DIR/0001-x86-64-sse2-floor.patch"
 
 log "release $RELEASE_TAG published"

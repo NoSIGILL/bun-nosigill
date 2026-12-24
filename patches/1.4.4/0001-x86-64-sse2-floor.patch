@@ -1,0 +1,62 @@
+diff --git a/scripts/build/flags.ts b/scripts/build/flags.ts
+index 5b322de8..a35a64d4 100644
+--- a/scripts/build/flags.ts
++++ b/scripts/build/flags.ts
+@@ -71,9 +71,14 @@ export const cpuTargetFlags: Flag[] = [
+     desc: "ARM64 Windows: ARMv8-A base + CRC, generic tuning (clang-cl prefix required)",
+   },
+   {
+-    flag: "-march=nehalem",
++    // NoSIGILL: floor lowered from Nehalem (SSE4.2) to the original x86-64
++    // baseline (SSE2), so the binary also runs on pre-Nehalem CPUs without
++    // SSSE3/SSE4.1/SSE4.2/POPCNT (Core 2, K10, Phenom II, Pentium D…).
++    // clang-cl does not take a bare -march= (the ARM64 entry above uses the
++    // /clang: prefix for the same reason).
++    flag: c => (c.windows ? "/clang:-march=x86-64" : "-march=x86-64"),
+     when: c => c.x64,
+-    desc: "x64: Nehalem (2008) — no AVX, broadest compatibility",
++    desc: "x64: original x86-64 baseline (SSE2) — NoSIGILL floor",
+   },
+ ];
+ 
+diff --git a/scripts/verify-baseline-static/src/main.rs b/scripts/verify-baseline-static/src/main.rs
+index 9bd67118..277c84b5 100644
+--- a/scripts/verify-baseline-static/src/main.rs
++++ b/scripts/verify-baseline-static/src/main.rs
+@@ -52,20 +52,13 @@ const NEHALEM_ALLOWED: &[CpuidFeature] = &[
+     CpuidFeature::CLFSH, // CLFLUSH
+     CpuidFeature::FXSR,  // FXSAVE/FXRSTOR
+     CpuidFeature::SYSCALL,
+-    CpuidFeature::RDTSCP, // Nehalem has this (K8 introduced it, Intel added in Nehalem)
+     // LAHF/SAHF in 64-bit: iced doesn't tag these with a distinct feature
+     // (they're just INTEL8086 or X64). If it ever does, we'd add it here.
+-    CpuidFeature::CMPXCHG16B, // Nehalem has it, required by x86-64-v2
+-    // SIMD lineage up to and including SSE4.2.
++    CpuidFeature::CMPXCHG16B, // in the x86-64 generic model; Core 2 and later all have it
++    // SIMD lineage: the original x86-64 baseline only (SSE2) — NoSIGILL floor.
+     CpuidFeature::MMX,
+     CpuidFeature::SSE,
+     CpuidFeature::SSE2,
+-    CpuidFeature::SSE3,
+-    CpuidFeature::MONITOR, // MONITOR/MWAIT, introduced with SSE3
+-    CpuidFeature::SSSE3,
+-    CpuidFeature::SSE4_1,
+-    CpuidFeature::SSE4_2,
+-    CpuidFeature::POPCNT,
+     // PAUSE is architecturally a hinted NOP since P4; iced tags it separately.
+     // PREFETCHW was AMD-only for ages but Intel added it by Nehalem era (it's
+     // a NOP if the line isn't in a modifiable state anyway — safe).
+diff --git a/scripts/verify-baseline.ts b/scripts/verify-baseline.ts
+index 4c10c15e..ebd969d6 100644
+--- a/scripts/verify-baseline.ts
++++ b/scripts/verify-baseline.ts
+@@ -80,7 +80,8 @@ const config = isWindows
+         cwd: undefined,
+       }
+     : {
+-        runnerCmd: [emulatorPath, "-cpu", "Nehalem"],
++        // NoSIGILL: -cpu max. The SSE2 floor is enforced by the static scan.
++        runnerCmd: [emulatorPath, "-cpu", "max"],
+         cpuDesc: "Nehalem (SSE4.2, no AVX/AVX2/AVX512)",
+         cwd: undefined,
+       };

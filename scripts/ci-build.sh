@@ -150,6 +150,15 @@ stage_sysroot() {
 }
 
 stage_source() {
+  # Patch set selection: bun-v1.4.4 carries a backport of the 1.5.0 patch
+  # set under patches/1.4.4/ (the 1.5.0 hunks do not apply there — the
+  # build scripts drifted; 0003 is folded into the 1.4.4 0001 because the
+  # 1.4.4 flags.ts entry had no clang-cl prefix handling to begin with).
+  local patchdir="$REPO/patches"
+  case "$BUN_REF" in
+    bun-v1.4.4*) patchdir="$REPO/patches/1.4.4" ;;
+  esac
+  log "patch set: $patchdir"
   if [ ! -d "$WORK/bun/.git" ]; then
     log "clone oven-sh/bun @ $BUN_REF"
     git clone --depth 1 --branch "$BUN_REF" https://github.com/oven-sh/bun.git "$WORK/bun"
@@ -157,10 +166,12 @@ stage_source() {
   cd "$WORK/bun"
   log "apply the NoSIGILL patches"
   git checkout -- .
-  git apply "$REPO/patches/0001-x86-64-sse2-floor.patch"
-  git apply "$REPO/patches/0003-clangcl-march-prefix.patch"
-  git apply "$REPO/patches/0004-webkit-local-windows-cross.patch"
-  git apply "$REPO/patches/0005-webkit-icu-staged-skip.patch"
+  git apply "$patchdir/0001-x86-64-sse2-floor.patch"
+  if [ "$patchdir" = "$REPO/patches" ]; then
+    git apply "$REPO/patches/0003-clangcl-march-prefix.patch"
+  fi
+  git apply "$patchdir/0004-webkit-local-windows-cross.patch"
+  git apply "$patchdir/0005-webkit-icu-staged-skip.patch"
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version
