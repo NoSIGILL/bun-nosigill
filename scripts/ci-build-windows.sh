@@ -77,12 +77,12 @@ stage_xwin() {
 stage_webkit() {
   [ -d "$WORK/bun/.git" ] || die "run the source stage first (ci-build.sh source)"
   local webkit_version aot_asm
-  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1)
+  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 || true)
   if [ -z "$webkit_version" ]; then
     # bun-v1.4.4 bare-sha pin: normalize to the autobuild-* tag spelling
     # (the repo only carries autobuild-* tags)
     local bare_pin
-    bare_pin=$(grep -oE '"[0-9a-f]{40}"' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 | tr -d '"')
+    bare_pin=$(grep -oE '"[0-9a-f]{40}"' "$WORK/bun/scripts/build/deps/webkit.ts" | head -1 | tr -d '"' || true)
     [ -n "$bare_pin" ] || die "could not extract the WebKit pin from webkit.ts"
     webkit_version="autobuild-$bare_pin"
   fi

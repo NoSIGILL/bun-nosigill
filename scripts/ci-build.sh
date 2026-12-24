@@ -178,10 +178,10 @@ stage_source() {
   # bun-v1.4.4 pins WebKit as a bare sha; 1.5.0 uses the autobuild-<sha> form.
   # The oven-sh/WebKit repo only carries the autobuild-* tag spelling, so a
   # bare pin is normalized to autobuild-<sha> for the clone below.
-  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' scripts/build/deps/webkit.ts | head -1)
+  webkit_version=$(grep -oE 'autobuild-[0-9a-f]+' scripts/build/deps/webkit.ts | head -1 || true)
   if [ -z "$webkit_version" ]; then
     local bare_pin
-    bare_pin=$(grep -oE '"[0-9a-f]{40}"' scripts/build/deps/webkit.ts | head -1 | tr -d '"')
+    bare_pin=$(grep -oE '"[0-9a-f]{40}"' scripts/build/deps/webkit.ts | head -1 | tr -d '"' || true)
     [ -n "$bare_pin" ] || die "could not extract the WebKit pin from webkit.ts"
     webkit_version="autobuild-$bare_pin"
   fi
