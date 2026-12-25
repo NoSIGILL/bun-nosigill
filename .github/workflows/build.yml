@@ -167,7 +167,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v3
+          key: xwin-splat-v4-atl
 
       - name: WebKit source cache (restore)
         uses: actions/cache/restore@v4
@@ -223,7 +223,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /opt/xwin
-          key: xwin-splat-v3
+          key: xwin-splat-v4-atl
 
       - name: ICU (windows, SSE2 floor) cache (save)
         if: '!cancelled()'
