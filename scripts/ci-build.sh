@@ -281,6 +281,8 @@ stage_icu() {
      > "$WORK/icu-build.log" 2>&1) \
     || { tail -n 40 "$WORK/icu-build.log" 2>/dev/null || tail -n 40 "$out/icu/source/config.log"; die "ICU build failed"; }
   cp "$root"/icu-stage/usr/lib/libicuuc.a "$root"/icu-stage/usr/lib/libicui18n.a "$root"/icu-stage/usr/lib/libicudata.a "$root/lib/"
+  # headers into icu-root too (0005c points ICU_INCLUDE_DIR here)
+  cp -r "$root"/icu-stage/usr/include/unicode "$root/include/" 2>/dev/null || true
   # stage into the glibc sysroot so cmake's find_package(ICU) resolves it
   mkdir -p /opt/linux-sysroot-glibc/usr/lib /opt/linux-sysroot-glibc/usr/include
   cp "$root"/icu-stage/usr/lib/libicu{uc,i18n,data}.a /opt/linux-sysroot-glibc/usr/lib/
