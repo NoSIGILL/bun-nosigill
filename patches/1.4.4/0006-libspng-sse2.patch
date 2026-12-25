@@ -1,0 +1,17 @@
+diff --git a/scripts/build/deps/libspng.ts b/scripts/build/deps/libspng.ts
+index 5f2853f..ec5afdf 100644
+--- a/scripts/build/deps/libspng.ts
++++ b/scripts/build/deps/libspng.ts
+@@ -33,8 +33,10 @@ export const libspng: Dependency = {
+     includes: ["spng"],
+     defines: {
+       SPNG_STATIC: true,
+-      // 4 = SSE4.1 defilter paths (pabsw/pblendvb); our x64 floor is nehalem. No-op on arm64 (NEON is auto-detected).
+-      ...(cfg.x64 ? { SPNG_SSE: 4 } : {}),
++      // NoSIGILL: SSE level lowered from 4 (SSE4.1 defilter paths,
++      // pabsw/pblendvb) to 1 (SSE2) — the x64 floor is the original
++      // x86-64 baseline. No-op on arm64 (NEON is auto-detected).
++      ...(cfg.x64 ? { SPNG_SSE: 1 } : {}),
+     },
+     cflags: [`-I${depBuildDir(cfg, "zlib")}`],
+   }),

@@ -181,6 +181,9 @@ stage_source() {
   fi
   git apply "$patchdir/0004-webkit-local-windows-cross.patch"
   git apply "$patchdir/0005-webkit-icu-staged-skip.patch"
+  if [ "$patchdir" = "$REPO/patches/1.4.4" ]; then
+    git apply "$patchdir/0006-libspng-sse2.patch"
+  fi
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
   local webkit_version
