@@ -270,7 +270,8 @@ stage_icu() {
         --disable-tests --disable-samples --disable-icu-config \
         --with-data-packaging=static \
         CC=clang CXX=clang++ AR=llvm-ar RANLIB=llvm-ranlib \
-        CFLAGS="-march=x86-64 -O2" CXXFLAGS="-march=x86-64 -O2" \
+        CFLAGS="-march=x86-64 -O2 --sysroot=/opt/linux-sysroot-glibc" \
+        CXXFLAGS="-march=x86-64 -O2 --sysroot=/opt/linux-sysroot-glibc -stdlib=libc++ -isystem /opt/llvm/include/c++/v1" \
      && make -j"$(nproc)" \
      && make install DESTDIR="$root/icu-stage" \
      > "$WORK/icu-build.log" 2>&1) \
