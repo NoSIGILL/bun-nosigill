@@ -203,7 +203,12 @@ stage_source() {
   # patch it to the SWAR sequence. The offlineasm parser rejects non-ASCII
   # bytes in .asm files, so the patch (and this file) must stay ASCII-only.
   local aot_asm="$WORK/webkit/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm"
-  if grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
+  if [ ! -f "$aot_asm" ]; then
+    # bun-v1.4.4's WebKit pin predates the AOT LLInt entirely (no
+    # LowLevelInterpreterAOT.asm; the classic LLInt has no popcnt) —
+    # nothing to patch, the SWAR patch is 1.5.0-webkit-only.
+    log "WebKit pin has no AOT LLInt (pre-1.5.0 pin) — countBits patch not needed"
+  elif grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
     log "WebKit already patched (cached checkout)"
   elif grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
     log "apply the NoSIGILL WebKit patch (AOT countBits: SWAR instead of popcnt)"
@@ -215,7 +220,7 @@ stage_source() {
     rm -rf "$WORK/webkit/.git"
     patch -d "$WORK/webkit" -p1 --quiet < "$REPO/patches/0002-webkit-aot-swar-countbits.patch"
   fi
-  if LC_ALL=C grep -q '[^ -~]' "$aot_asm"; then
+  if [ -f "$aot_asm" ] && LC_ALL=C grep -q '[^ -~]' "$aot_asm"; then
     die "patched LowLevelInterpreterAOT.asm contains non-ASCII bytes"
   fi
   df_h

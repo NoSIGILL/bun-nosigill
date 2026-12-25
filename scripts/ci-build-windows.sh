@@ -100,7 +100,10 @@ stage_webkit() {
   # The offlineasm parser rejects non-ASCII bytes in .asm files, so the patch
   # must stay ASCII-only.
   aot_asm="$WORK/webkit/Source/JavaScriptCore/llint/LowLevelInterpreterAOT.asm"
-  if grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
+  if [ ! -f "$aot_asm" ]; then
+    # bun-v1.4.4's WebKit pin predates the AOT LLInt — nothing to patch
+    log "WebKit pin has no AOT LLInt (pre-1.5.0 pin) — countBits patch not needed"
+  elif grep -q "NoSIGILL (v2):" "$aot_asm" 2>/dev/null; then
     log "WebKit already patched (cached checkout)"
   elif grep -q "popcntq value, value" "$aot_asm" 2>/dev/null; then
     log "apply the NoSIGILL WebKit patch (AOT countBits: SWAR instead of popcnt)"
