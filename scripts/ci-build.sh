@@ -35,7 +35,11 @@ stage_toolchain() {
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
     curl ca-certificates xz-utils git python3 perl patch make pkg-config \
-    unzip file binutils ccache gcc libc6-dev python3-pip nasm ninja-build >/dev/null
+    unzip file binutils ccache gcc libc6-dev python3-pip nasm ninja-build \
+    g++ libstdc++-12-dev >/dev/null
+  # bun 1.4.4's WebKit cmake probes the compiler with a bare -lstdc++ link
+  # (no --sysroot in the try-compile flags): the container itself must
+  # provide libstdc++.so or the probe dies with 'unable to find library'
   # bun 1.4.4's build graph passes `cmake --fresh` (needs >= 3.24; jammy's
   # apt cmake is 3.22) — install a modern cmake via pip
   pip3 install --quiet --upgrade cmake
