@@ -11,8 +11,9 @@
 #              (libstdc++ headers/libs, as in oven-sh's CI images)
 #   source     clone oven-sh/bun at $BUN_REF, apply the NoSIGILL patch, fetch
 #              the pinned WebKit source (local WebKit build, see NOTICE.md)
-#   icu        static ICU rebuilt at -march=x86-64 (libicudata is pure data
-#              and comes from the pinned WebKit prebuilt)
+#   icu        static ICU 78.3 (the webkit pin) rebuilt at -march=x86-64 and
+#              staged into the glibc sysroot — bun 1.4.4's local webkit
+#              cmake auto-detects ICU there; 1.5.0's hardened-icu.sh is gone
 #   build      bun scripts/build.ts --profile=release-local
 #   scan       static ISA scan with the floored checker
 #   stage      collect artifacts into .nosigill/out
@@ -241,32 +242,45 @@ stage_icu() {
     return
   fi
 
-  log "static ICU at -march=x86-64"
+  # bun-v1.4.4 has no scripts/build/hardened-icu.sh and its local-WebKit
+  # build uses SYSTEM ICU via cmake autodetect (Linux: libicu-dev). For a
+  # static standalone binary we build ICU 78.3 (the webkit pin,
+  # icu/source.json) from source at -march=x86-64 and stage it into the
+  # glibc sysroot prefix: cmake's find_package(ICU) resolves it there, and
+  # with no .so present the linker takes the static archives.
+  local icu_ver icu_sha
+  icu_ver=$(python3 -c "import json;print(json.load(open('$WORK/webkit/icu/source.json'))['version'])")
+  icu_sha=$(python3 -c "import json;print(json.load(open('$WORK/webkit/icu/source.json'))['sha256'])")
+  log "static ICU $icu_ver at -march=x86-64 (into the glibc sysroot)"
   rm -rf "$out" "$root"
   mkdir -p "$root/lib" "$root/include"
-  bash scripts/build/hardened-icu.sh "$WORK/webkit/icu" "$out" \
-    clang clang++ llvm-ar -march=x86-64 --sysroot=/opt/linux-sysroot-glibc \
-    > "$WORK/icu-build.log" 2>&1 \
-    || { tail -n 40 "$WORK/icu-build.log"; die "ICU build failed"; }
-  cp "$out/lib/libicuuc.a" "$out/lib/libicui18n.a" "$root/lib/"
-
-  log "libicudata.a from the pinned WebKit prebuilt (data, not code)"
-  local webkit_version
-  webkit_version=$(cat "$WORK/webkit-version.txt")
-  curl -fsSL -o /tmp/wk.tar.gz \
-    "$WEBKIT_REPO/releases/download/$webkit_version/bun-webkit-linux-amd64.tar.gz"
-  mkdir -p "$WORK/prebuilt"
-  tar xzf /tmp/wk.tar.gz -C "$WORK/prebuilt" --wildcards '*/lib/libicudata.a'
-  local data
-  data=$(find "$WORK/prebuilt" -name libicudata.a | head -1)
-  [ -n "$data" ] || die "libicudata.a not found in the prebuilt tarball"
-  cp "$data" "$root/lib/"
-  rm -f /tmp/wk.tar.gz
-  rm -rf "$WORK/prebuilt"
-
-  log "ICU headers from the built sources"
-  cp -r "$out/icu/source/common/unicode" "$root/include/"
-  cp -r "$out/icu/source/i18n/unicode" "$root/include/"
+  local icu_maj="${icu_ver%%.*}"
+  local icu_tag
+  # release-78-3 -> icu4c-78_3-src.tgz naming
+  icu_tag=$(echo "$icu_ver" | tr '.' '_')
+  curl -fsSL -o "$WORK/icu-src.tgz" \
+    "https://github.com/unicode-org/icu/releases/download/release-$icu_tag/icu4c-$icu_tag-src.tgz"
+  echo "$icu_sha  $WORK/icu-src.tgz" | sha256sum --check --quiet \
+    || die "ICU source checksum mismatch"
+  rm -rf "$out/icu" && mkdir -p "$out/icu"
+  tar -xzf "$WORK/icu-src.tgz" -C "$out/icu" --strip-components=1
+  (cd "$out/icu/source" \
+     && ./configure --prefix=/usr --disable-shared --enable-static \
+        --disable-tests --disable-samples --disable-icu-config \
+        --with-data-packaging=static \
+        CC=clang CXX=clang++ AR=llvm-ar RANLIB=llvm-ranlib \
+        CFLAGS="-march=x86-64 -O2" CXXFLAGS="-march=x86-64 -O2" \
+        LDFLAGS="--sysroot=/opt/linux-sysroot-glibc" \
+     && make -j"$(nproc)" \
+     && make install DESTDIR="$root/icu-stage" \
+     > "$WORK/icu-build.log" 2>&1) \
+    || { tail -n 40 "$WORK/icu-build.log" 2>/dev/null || tail -n 40 "$out/icu/source/config.log"; die "ICU build failed"; }
+  cp "$root"/icu-stage/usr/lib/libicuuc.a "$root"/icu-stage/usr/lib/libicui18n.a "$root"/icu-stage/usr/lib/libicudata.a "$root/lib/"
+  # stage into the glibc sysroot so cmake's find_package(ICU) resolves it
+  mkdir -p /opt/linux-sysroot-glibc/usr/lib /opt/linux-sysroot-glibc/usr/include
+  cp "$root"/icu-stage/usr/lib/libicu{uc,i18n,data}.a /opt/linux-sysroot-glibc/usr/lib/
+  cp -r "$root"/icu-stage/usr/include/unicode /opt/linux-sysroot-glibc/usr/include/ 2>/dev/null || true
+  rm -f /opt/linux-sysroot-glibc/usr/lib/libicuuc.so* /opt/linux-sysroot-glibc/usr/lib/libicui18n.so* /opt/linux-sysroot-glibc/usr/lib/libicudata.so* 2>/dev/null || true
   ls -la "$root/lib"
 }
 

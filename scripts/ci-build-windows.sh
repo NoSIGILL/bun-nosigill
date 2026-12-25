@@ -66,8 +66,11 @@ stage_xwin() {
   # own error hint. xwin's download cache (./.xwin-cache) is CWD-relative
   # and uses rename(2), which fails cross-device — the workspace is a bind
   # mount — so run xwin from /opt (same filesystem as $XWIN_DIR).
-  (cd /opt && xwin --accept-license --arch x86_64 \
-     --sdk-version 10.0.26100 --crt-version 14.44.17.14 \
+  # flags mirror bun 1.4.4's own error hint exactly: both arches + ATL
+  # (1.4.4's sysroot check requires the ATL headers even for x64-only builds)
+  rm -f "$XWIN_DIR/.splatted"
+  (cd /opt && xwin --accept-license --arch x86_64,aarch64 \
+     --sdk-version 10.0.26100 --crt-version 14.44.17.14 --include-atl \
      splat --use-winsysroot-style --preserve-ms-arch-notation \
      --include-debug-libs --output "$XWIN_DIR")
   touch "$XWIN_DIR/.splatted"
