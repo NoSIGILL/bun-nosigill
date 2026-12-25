@@ -1,30 +1,34 @@
 diff --git a/scripts/build/deps/webkit.ts b/scripts/build/deps/webkit.ts
-index 4e2fd93d..f7d50dde 100644
+index 4e2fd93..17b9e75 100644
 --- a/scripts/build/deps/webkit.ts
 +++ b/scripts/build/deps/webkit.ts
-@@ -367,6 +367,14 @@ export const webkit: Dependency = {
-     };
- 
-     if (cfg.windows) {
-+      // NoSIGILL (0005a): -flto=thin rides in CMAKE_C_FLAGS (optFlags);
-+      // the cmake try-compile links a plain test binary and clang-cl
-+      // refuses LTO objects without an lld linker ("LTO requires
-+      // -fuse-ld=lld"). Point the linker flags at lld explicitly.
+@@ -375,12 +375,30 @@ export const webkit: Dependency = {
+       args.ICU_INCLUDE_DIR = slash(resolve(icu, "include"));
+       // U_STATIC_IMPLEMENTATION: ICU headers default to dllimport; we
+       // link statically. Matches what the old cmake's SetupWebKit did.
+-      args.CMAKE_C_FLAGS = `/DU_STATIC_IMPLEMENTATION ${optFlagStr}`.trim();
+-      args.CMAKE_CXX_FLAGS = `/DU_STATIC_IMPLEMENTATION /clang:-fno-c++-static-destructors ${optFlagStr}`.trim();
++      // NoSIGILL (0005a): these windows-only CMAKE_C(CXX)_FLAGS assignments
++      // land after the generic ones and cmake takes the LAST -D, so they
++      // silently dropped --target, /winsysroot and /MT on the cross build
++      // (try-compile could not find libcmt.lib; LTO needs lld). Re-state
++      // the essentials.
++      const nosigillTarget = cfg.crossTarget
++        ? `--target=${cfg.crossTarget} /winsysroot /opt/xwin `
++        : "";
++      args.CMAKE_C_FLAGS = `${nosigillTarget}/DU_STATIC_IMPLEMENTATION /MT /clang:-march=x86-64 ${optFlagStr}`.trim();
++      args.CMAKE_CXX_FLAGS = `${nosigillTarget}/DU_STATIC_IMPLEMENTATION /MT /clang:-march=x86-64 /clang:-fno-c++-static-destructors ${optFlagStr}`.trim();
 +      if (cfg.lto) {
 +        args.CMAKE_EXE_LINKER_FLAGS = "-fuse-ld=lld";
 +        args.CMAKE_SHARED_LINKER_FLAGS = "-fuse-ld=lld";
 +      }
-       const icu = icuDir(cfg);
-       const srcDir = webkitSrcDir(cfg);
-       // slash(): cmake -D values — see shell.ts.
-@@ -381,6 +389,13 @@ export const webkit: Dependency = {
+       // Static CRT to match bun + all other deps (we build everything
        // with /MTd or /MT). Without this, cmake defaults to /MDd →
        // RuntimeLibrary mismatch at link.
        args.CMAKE_MSVC_RUNTIME_LIBRARY = cfg.debug ? "MultiThreadedDebug" : "MultiThreaded";
 +      // NoSIGILL (0005b): the pwsh/msbuild ICU preBuild is a Windows-host
 +      // path. NOSIGILL_ICU_STAGED=1 means ci-build-windows.sh already staged
-+      // the complete two-stage cross ICU build (-march=x86-64) at icuDir —
-+      // the cmake args above already point at it, skip the preBuild.
++      // the two-stage cross ICU at icuDir - the args above point at it.
 +      if (process.env.NOSIGILL_ICU_STAGED === "1") {
 +        return spec;
 +      }
