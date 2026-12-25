@@ -46,6 +46,10 @@ stage_xwin() {
   pip3 install --quiet --upgrade cmake
   cmake --version | head -1
 
+  # space-free alias for the SDK dir: lld-link /libpath: args split on
+  # spaces, and "Windows Kits/10" cannot ride in CMAKE_*_LINKER_FLAGS
+  ln -sfn "$XWIN_DIR/Windows Kits/10" "$XWIN_DIR/winkits" 2>/dev/null || true
+
   if [ -f "$XWIN_DIR/.splatted" ]; then
     log "xwin splat already present (cached)"
     return

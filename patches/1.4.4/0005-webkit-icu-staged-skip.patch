@@ -65,7 +65,7 @@ index 4e2fd93..74cd1a6 100644
 +        };
 +        const libpaths: string[] = [];
 +        const msvcBase = "/opt/xwin/VC/Tools/MSVC";
-+        const sdkBase = "/opt/xwin/Windows Kits/10/Lib";
++        const sdkBase = "/opt/xwin/winkits/Lib"; // symlink w/o a space (lld-link /libpath: splits on spaces)
 +        const listDirs = (dir: string): string[] => {
 +          try {
 +            return fsReadDirSync(dir, { withFileTypes: true })
