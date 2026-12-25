@@ -1589,3 +1589,14 @@ _ZNK7simdutf8westmere14implementation37convert_utf16le_to_latin1_with_errorsEPKD
 _ZNK7simdutf8westmere14implementation41utf8_length_from_utf16be_with_replacementEPKDsm  [SSE4_1, SSSE3]
 _ZNK7simdutf8westmere14implementation41utf8_length_from_utf16le_with_replacementEPKDsm  [SSE4_1]
 _ZNK7simdutf8westmere14implementation4findEPKcS3_c  [SSSE3]
+
+# bun 1.4.4 build: runtime-gated SIMD stage families (CPUID dispatch in
+# Bun.String / bun_image / xxhash / simdutf haswell-icelake-westmere kernels;
+# the SSE2/westmere-baseline stages are the ones that run on Penryn-class CPUs).
+_ZN7simdutf7icelake12_GLOBAL__N_121utf16_to_utf8_avx512iILNS_10endiannessE0EEEmPKDsmPhPm  [POPCNT]
+_ZN7simdutf7icelake12_GLOBAL__N_121utf16_to_utf8_avx512iILNS_10endiannessE1EEEmPKDsmPhPm  [POPCNT]
+_ZN9bun_image6N_SSE4L14CmykToRgbaImplEPhm  [SSE4_1, SSSE3]
+_ZN9bun_image7N_SSSE3L14CmykToRgbaImplEPhm  [SSSE3]
+_ZNK7simdutf8westmere14implementation13validate_utf8EPKcm  [SSE4_1, SSSE3]
+_ZNK7simdutf8westmere14implementation35convert_utf16be_to_utf8_with_errorsEPKDsmPc  [SSE4_1, SSSE3]
+_ZNK7simdutf8westmere14implementation35convert_utf16le_to_utf8_with_errorsEPKDsmPc  [SSE4_1, SSSE3]
