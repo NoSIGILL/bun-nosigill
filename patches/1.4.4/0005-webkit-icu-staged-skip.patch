@@ -1,5 +1,5 @@
 diff --git a/scripts/build/deps/webkit.ts b/scripts/build/deps/webkit.ts
-index 4e2fd93..3b32bca 100644
+index 4e2fd93..48079c5 100644
 --- a/scripts/build/deps/webkit.ts
 +++ b/scripts/build/deps/webkit.ts
 @@ -366,6 +366,16 @@ export const webkit: Dependency = {
@@ -19,7 +19,7 @@ index 4e2fd93..3b32bca 100644
      if (cfg.windows) {
        const icu = icuDir(cfg);
        const srcDir = webkitSrcDir(cfg);
-@@ -375,12 +385,30 @@ export const webkit: Dependency = {
+@@ -375,12 +385,36 @@ export const webkit: Dependency = {
        args.ICU_INCLUDE_DIR = slash(resolve(icu, "include"));
        // U_STATIC_IMPLEMENTATION: ICU headers default to dllimport; we
        // link statically. Matches what the old cmake's SetupWebKit did.
@@ -29,10 +29,16 @@ index 4e2fd93..3b32bca 100644
 +      // land after the generic ones and cmake takes the LAST -D, so they
 +      // silently dropped --target, /winsysroot and /MT on the cross build
 +      // (try-compile could not find libcmt.lib; LTO needs lld). Re-state
-+      // the essentials.
++      // the essentials, and declare the target system so module mode
++      // (FindThreads and friends) takes the WIN32 path instead of probing
++      // for pthreads with a linux host compiler.
 +      const nosigillTarget = cfg.crossTarget
 +        ? `--target=${cfg.crossTarget} /winsysroot /opt/xwin `
 +        : "";
++      if (cfg.crossTarget) {
++        args.CMAKE_SYSTEM_NAME = "Windows";
++        args.CMAKE_SYSTEM_PROCESSOR = cfg.x64 ? "AMD64" : "ARM64";
++      }
 +      args.CMAKE_C_FLAGS = `${nosigillTarget}/DU_STATIC_IMPLEMENTATION /MT /clang:-march=x86-64 ${optFlagStr}`.trim();
 +      args.CMAKE_CXX_FLAGS = `${nosigillTarget}/DU_STATIC_IMPLEMENTATION /MT /clang:-march=x86-64 /clang:-fno-c++-static-destructors ${optFlagStr}`.trim();
 +      if (cfg.lto) {
@@ -52,7 +58,7 @@ index 4e2fd93..3b32bca 100644
        spec.preBuild = {
          command: [
            "powershell",
-@@ -438,6 +466,15 @@ export const webkit: Dependency = {
+@@ -438,6 +472,15 @@ export const webkit: Dependency = {
      // Posix uses system ICU (linked via -licu* in bun.ts). Android has no
      // system ICU — link the static cross-built libs from BUN_ANDROID_ICU_ROOT.
      const libs = [...coreLibs(cfg), bmallocLib(cfg)];
