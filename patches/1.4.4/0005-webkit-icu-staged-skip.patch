@@ -1,5 +1,5 @@
 diff --git a/scripts/build/deps/webkit.ts b/scripts/build/deps/webkit.ts
-index 4e2fd93..03d3f38 100644
+index 4e2fd93..e76a67b 100644
 --- a/scripts/build/deps/webkit.ts
 +++ b/scripts/build/deps/webkit.ts
 @@ -41,6 +41,7 @@ export const WEBKIT_VERSION = "d6375c72affe0f70222cdcb45012b10f0bf3a9d5";
@@ -27,7 +27,7 @@ index 4e2fd93..03d3f38 100644
      if (cfg.windows) {
        const icu = icuDir(cfg);
        const srcDir = webkitSrcDir(cfg);
-@@ -375,12 +386,56 @@ export const webkit: Dependency = {
+@@ -375,12 +386,81 @@ export const webkit: Dependency = {
        args.ICU_INCLUDE_DIR = slash(resolve(icu, "include"));
        // U_STATIC_IMPLEMENTATION: ICU headers default to dllimport; we
        // link statically. Matches what the old cmake's SetupWebKit did.
@@ -53,20 +53,45 @@ index 4e2fd93..03d3f38 100644
 +        // flags entirely - no /winsysroot, no LIB env. Feed lld-link the
 +        // xwin lib dirs explicitly via /libpath:, globbed at configure time
 +        // (the MSVC/SDK versions in the splat drift).
-+        const glob = (pat: string): string[] => {
-+          const parts = pat.split("/");
-+          const dir = parts.slice(0, -1).join("/");
-+          const rx = new RegExp("^" + parts[parts.length - 1].replace(/[.+^${}()|[\]\\]/g, "\$&").replace(/\*/g, "[^/]*") + "$");
-+          // node:fs — the build graph runs under bun, not Deno
-+          return fsReadDirSync(dir, { withFileTypes: true })
-+            .filter((e) => e.isDirectory() && rx.test(e.name))
-+            .map((e) => e.name)
-+            .sort();
++        // node:fs — the build graph runs under bun, not Deno
++        const globDir = (dir: string): string[] => {
++          try {
++            return fsReadDirSync(dir, { withFileTypes: true })
++              .filter((e) => e.isDirectory())
++              .map((e) => e.name)
++              .sort();
++          } catch {
++            return [];
++          }
 +        };
++        // xwin splat layout (same as win_sysroot_paths in ci-build-windows.sh):
++        // /opt/xwin/VC/Tools/MSVC/<ver>/lib/x64 and
++        // /opt/xwin/Windows Kits/10/Lib/<ver>/{ucrt,um}/x64 — title and
++        // lower case both occur; list both spellings, skip what's absent.
 +        const xwin = "/opt/xwin";
-+        const msvcLibs = glob(`${xwin}/VC/Tools/MSVC/*`).map((v) => `/libpath:${xwin}/VC/Tools/MSVC/${v}/lib/x64`);
-+        const ucrtLibs = glob(`${xwin}/sdk10/Lib/*/ucrt`).map((v) => `/libpath:${xwin}/sdk10/Lib/${v}/ucrt/x64`);
-+        const umLibs = glob(`${xwin}/sdk10/Lib/*/um`).map((v) => `/libpath:${xwin}/sdk10/Lib/${v}/um/x64`);
++        const dirs: Array<[string, string]> = [
++          [`${xwin}/VC/Tools/MSVC`, "/libpath:"],
++          [`${xwin}/Windows Kits/10/Lib`, "/libpath:"],
++        ];
++        const libpaths: string[] = [];
++        const addIfExists = (p: string) => {
++          try {
++            fsReadDirSync(p);
++            libpaths.push(`/libpath:${p}`);
++          } catch {
++            // absent spelling — skip
++          }
++        };
++        for (const [base] of dirs) {
++          const versions = globDir(base);
++          for (const v of versions) {
++            addIfExists(`${base}/${v}/lib/x64`);
++            addIfExists(`${base}/${v}/Lib/x64`);
++            addIfExists(`${base}/${v}/ucrt/x64`);
++            addIfExists(`${base}/${v}/um/x64`);
++          }
++        }
++        const xwinLibs = libpaths.join(" ");
 +        const xwinLibs = [...msvcLibs, ...ucrtLibs, ...umLibs].join(" ");
 +        if (xwinLibs) {
 +          args.CMAKE_EXE_LINKER_FLAGS = xwinLibs;
@@ -86,7 +111,7 @@ index 4e2fd93..03d3f38 100644
        spec.preBuild = {
          command: [
            "powershell",
-@@ -438,6 +493,15 @@ export const webkit: Dependency = {
+@@ -438,6 +518,15 @@ export const webkit: Dependency = {
      // Posix uses system ICU (linked via -licu* in bun.ts). Android has no
      // system ICU — link the static cross-built libs from BUN_ANDROID_ICU_ROOT.
      const libs = [...coreLibs(cfg), bmallocLib(cfg)];
