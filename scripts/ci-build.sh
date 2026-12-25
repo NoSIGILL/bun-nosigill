@@ -254,12 +254,9 @@ stage_icu() {
   log "static ICU $icu_ver at -march=x86-64 (into the glibc sysroot)"
   rm -rf "$out" "$root"
   mkdir -p "$root/lib" "$root/include"
-  local icu_maj="${icu_ver%%.*}"
-  local icu_tag
-  # release-78-3 -> icu4c-78_3-src.tgz naming
-  icu_tag=$(echo "$icu_ver" | tr '.' '_')
+  # webkit's build-icu.ps1 spells both verbatim: release-78.3/icu4c-78.3-sources.tgz
   curl -fsSL -o "$WORK/icu-src.tgz" \
-    "https://github.com/unicode-org/icu/releases/download/release-$icu_tag/icu4c-$icu_tag-src.tgz"
+    "https://github.com/unicode-org/icu/releases/download/release-$icu_ver/icu4c-$icu_ver-sources.tgz"
   echo "$icu_sha  $WORK/icu-src.tgz" | sha256sum --check --quiet \
     || die "ICU source checksum mismatch"
   rm -rf "$out/icu" && mkdir -p "$out/icu"
