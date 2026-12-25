@@ -6,22 +6,28 @@ index 4e2fd93d..f7d50dde 100644
      };
  
      if (cfg.windows) {
-+      // NoSIGILL (0005): the pwsh/msbuild ICU step is a Windows-host path.
-+      // NOSIGILL_ICU_STAGED=1 means ci-build-windows.sh already staged the
-+      // complete two-stage cross ICU build (-march=x86-64) at icuDir:
-+      // the cmake args below point at the staged files, nothing left to do.
-+      if (process.env.NOSIGILL_ICU_STAGED === "1") {
-+        // skip the preBuild below; args still set below
-+      } else
-+      {
++      // NoSIGILL (0005a): -flto=thin rides in CMAKE_C_FLAGS (optFlags);
++      // the cmake try-compile links a plain test binary and clang-cl
++      // refuses LTO objects without an lld linker ("LTO requires
++      // -fuse-ld=lld"). Point the linker flags at lld explicitly.
++      if (cfg.lto) {
++        args.CMAKE_EXE_LINKER_FLAGS = "-fuse-ld=lld";
++        args.CMAKE_SHARED_LINKER_FLAGS = "-fuse-ld=lld";
++      }
        const icu = icuDir(cfg);
        const srcDir = webkitSrcDir(cfg);
        // slash(): cmake -D values — see shell.ts.
-@@ -398,6 +406,7 @@ export const webkit: Dependency = {
-         cwd: srcDir,
-         outputs: localIcuLibs(cfg),
-       };
+@@ -381,6 +389,13 @@ export const webkit: Dependency = {
+       // with /MTd or /MT). Without this, cmake defaults to /MDd →
+       // RuntimeLibrary mismatch at link.
+       args.CMAKE_MSVC_RUNTIME_LIBRARY = cfg.debug ? "MultiThreadedDebug" : "MultiThreaded";
++      // NoSIGILL (0005b): the pwsh/msbuild ICU preBuild is a Windows-host
++      // path. NOSIGILL_ICU_STAGED=1 means ci-build-windows.sh already staged
++      // the complete two-stage cross ICU build (-march=x86-64) at icuDir —
++      // the cmake args above already point at it, skip the preBuild.
++      if (process.env.NOSIGILL_ICU_STAGED === "1") {
++        return spec;
 +      }
-     }
- 
-     return spec;
+       spec.preBuild = {
+         command: [
+           "powershell",

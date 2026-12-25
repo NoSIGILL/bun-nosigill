@@ -35,7 +35,7 @@ stage_toolchain() {
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
     curl ca-certificates xz-utils git python3 perl patch make pkg-config \
-    unzip file binutils ccache gcc libc6-dev python3-pip nasm ninja-build \
+    unzip file binutils ccache gcc libc6-dev python3-pip nasm ninja-build ruby \
     g++ libstdc++-12-dev >/dev/null
   # bun 1.4.4's WebKit cmake probes the compiler with a bare -lstdc++ link
   # (no --sysroot in the try-compile flags): the container itself must
