@@ -271,7 +271,6 @@ stage_icu() {
         --with-data-packaging=static \
         CC=clang CXX=clang++ AR=llvm-ar RANLIB=llvm-ranlib \
         CFLAGS="-march=x86-64 -O2" CXXFLAGS="-march=x86-64 -O2" \
-        LDFLAGS="--sysroot=/opt/linux-sysroot-glibc" \
      && make -j"$(nproc)" \
      && make install DESTDIR="$root/icu-stage" \
      > "$WORK/icu-build.log" 2>&1) \
