@@ -40,7 +40,11 @@ mkdir -p "$WORK"
 stage_xwin() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >/dev/null 2>&1 || true
-  apt-get install -y -qq --no-install-recommends nasm file >/dev/null
+  apt-get install -y -qq --no-install-recommends nasm file python3-pip >/dev/null
+  # bun 1.4.4's build graph passes `cmake --fresh` (needs >= 3.24; jammy's
+  # apt cmake is 3.22) — install a modern cmake via pip
+  pip3 install --quiet --upgrade cmake
+  cmake --version | head -1
 
   if [ -f "$XWIN_DIR/.splatted" ]; then
     log "xwin splat already present (cached)"

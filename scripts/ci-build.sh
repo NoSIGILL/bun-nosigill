@@ -35,7 +35,11 @@ stage_toolchain() {
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
     curl ca-certificates xz-utils git python3 perl patch make pkg-config \
-    unzip file binutils ccache cmake gcc libc6-dev >/dev/null
+    unzip file binutils ccache gcc libc6-dev python3-pip >/dev/null
+  # bun 1.4.4's build graph passes `cmake --fresh` (needs >= 3.24; jammy's
+  # apt cmake is 3.22) — install a modern cmake via pip
+  pip3 install --quiet --upgrade cmake
+  cmake --version | head -1
   df_h
 
   log "libicu70 (LLVM's Linux release binaries are linked against it)"
