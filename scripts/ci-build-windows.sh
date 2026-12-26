@@ -489,6 +489,15 @@ stage_build() {
   if [ "$rc" -ne 0 ]; then
     log "windows build failed (exit $rc) — last 150 lines of build-win.log:"
     tail -n 150 "$WORK/build-win.log" || true
+    # post-mortem: the attempt-32 log ended MID-LINE at [1439/3119] with no
+    # compiler error — silent death of the writer (tee) points at ENOSPC on
+    # the log file or an OOM kill of the driver. Capture both.
+    log "post-mortem: disk + memory + build-dir size"
+    df -h "$WORK" || true
+    grep -E "MemTotal|MemAvailable|SwapTotal|SwapFree" /proc/meminfo || true
+    dmesg 2>/dev/null | tail -n 20 || true
+    du -sh "$WORK"/bun/build "$WORK"/webkit-build* "$WORK"/*.log 2>/dev/null | sort -rh | head -10 || true
+    du -sh "$WORK" 2>/dev/null || true
     exit "$rc"
   fi
   df_h
