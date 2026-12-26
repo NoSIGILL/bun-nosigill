@@ -133,23 +133,27 @@ stage_webkit() {
     log "WebKitLibraries/windows: link the xwin splat (old-layout compat)"
     mkdir -p "$wl/sdk/include" "$wl/sdk/lib" "$wl/crt/include" "$wl/crt/lib"
     sdk="$XWIN_DIR/Windows Kits/10"
-    xwin_sdk="$sdk"
-    # include dirs: old names um/ucrt/shared/winrt == new subdirs
+    # same glob pattern as win_sysroot_paths: include/lib lowercase with the
+    # version dir in the middle ("$sdk"/include/*/um), both spellings listed,
+    # nullglob instead of ls exit codes
+    shopt -s nullglob
+    local cand
     for d in um ucrt shared winrt; do
-      src_dir=$(ls -d "$sdk"/[Ii]nclude/*/ "$d" 2>/dev/null | head -1 || true)
-      [ -n "$src_dir" ] && ln -sfn "$src_dir" "$wl/sdk/include/$d"
+      for cand in "$sdk"/include/*/"$d" "$sdk"/Include/*/"$d"; do
+        [ -d "$cand" ] && ln -sfn "$cand" "$wl/sdk/include/$d" && break
+      done
     done
-    # lib dirs
     for d in um ucrt; do
-      src_dir=$(ls -d "$sdk"/[Ll]ib/*/ "$d"/x64 2>/dev/null | head -1 || true)
-      [ -n "$src_dir" ] && ln -sfn "$src_dir" "$wl/sdk/lib/$d"
+      for cand in "$sdk"/lib/*/"$d"/x64 "$sdk"/Lib/*/"$d"/x64; do
+        [ -d "$cand" ] && ln -sfn "$cand" "$wl/sdk/lib/$d" && break
+      done
     done
-    # crt (VC/Tools/MSVC/<ver>) - include + lib/x64
-    msvc=$(ls -d "$XWIN_DIR"/VC/Tools/MSVC/*/ 2>/dev/null | head -1)
-    if [ -n "$msvc" ]; then
-      ln -sfn "${msvc%/}/include" "$wl/crt/include"
-      ln -sfn "${msvc%/}/lib" "$wl/crt/lib"
+    local msvcs=("$XWIN_DIR"/VC/Tools/MSVC/*/)
+    if [ -n "${msvcs[0]:-}" ]; then
+      ln -sfn "${msvcs[0]:%/}/include" "$wl/crt/include"
+      ln -sfn "${msvcs[0]:%/}/lib" "$wl/crt/lib"
     fi
+    shopt -u nullglob
   fi
   # the new-layout splat uses 'windows.h' but OptionsMSVC checks
   # sdk/include/um/windows.h — already linked above; verify the marker
