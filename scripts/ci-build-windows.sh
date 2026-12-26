@@ -166,23 +166,27 @@ stage_webkit() {
   # Windows is case-insensitive, the Linux splat is not: WebKit's link lines
   # ask for 'Winmm.lib', 'DbgHelp.lib' etc. while xwin lays down lowercase.
   # Same fix as WebKit's own check-win-cross-build-deps: symlink case
-  # variants next to each .lib (the splat dir is container-writable).
-  local libd f base variant dst
+  # variants INSIDE the arch dirs the -libpath: flags actually point at
+  # (sdk/lib/{um,ucrt}/x64, crt/lib/x64) — attempt-34 created them one level
+  # too high (next to the x64 symlinks) and DbgHelp.lib still failed.
+  local libd f base variant dst arch_dir
   for libd in "$wl/sdk/lib/um" "$wl/sdk/lib/ucrt" "$wl/crt/lib"; do
-    [ -d "$libd" ] || continue
-    for f in "$libd"/*.lib; do
-      [ -f "$f" ] || continue
-      base=$(basename "$f" .lib)
-      for variant in "$(echo "$base" | tr 'A-Z' 'a-z')" \
-                     "$(echo "$base" | tr 'a-z' 'A-Z')" \
-                     "$(echo "${base:0:1}" | tr 'a-z' 'A-Z')$(echo "${base:1}" | tr 'A-Z' 'a-z')"; do
-        [ "$variant" = "$base" ] && continue
-        dst="$libd/$variant.lib"
-        [ -e "$dst" ] || ln -s "$(basename "$f")" "$dst" 2>/dev/null || true
+    for arch_dir in "$libd/x64" "$libd/x86" "$libd/arm64"; do
+      [ -d "$arch_dir" ] || continue
+      for f in "$arch_dir"/*.lib; do
+        [ -f "$f" ] || continue
+        base=$(basename "$f" .lib)
+        for variant in "$(echo "$base" | tr 'A-Z' 'a-z')" \
+                       "$(echo "$base" | tr 'a-z' 'A-Z')" \
+                       "$(echo "${base:0:1}" | tr 'a-z' 'A-Z')$(echo "${base:1}" | tr 'A-Z' 'a-z')"; do
+          [ "$variant" = "$base" ] && continue
+          dst="$arch_dir/$variant.lib"
+          [ -e "$dst" ] || ln -s "$(basename "$f")" "$dst" 2>/dev/null || true
+        done
       done
     done
   done
-  log "WebKitLibraries/windows: case-variant lib symlinks created (Winmm/DbgHelp/etc)"
+  log "WebKitLibraries/windows: case-variant lib symlinks created in arch dirs (Winmm/DbgHelp/etc)"
 
   # clang_rt.builtins-x86_64.lib: OptionsMSVC looks for it next to clang-cl
   # or in WebKitLibraries/windows. The Linux LLVM tarball carries no
