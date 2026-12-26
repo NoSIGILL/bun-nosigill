@@ -163,6 +163,27 @@ stage_webkit() {
     die "WebKitLibraries/windows could not be assembled from the xwin splat"
   fi
 
+  # Windows is case-insensitive, the Linux splat is not: WebKit's link lines
+  # ask for 'Winmm.lib', 'DbgHelp.lib' etc. while xwin lays down lowercase.
+  # Same fix as WebKit's own check-win-cross-build-deps: symlink case
+  # variants next to each .lib (the splat dir is container-writable).
+  local libd f base variant dst
+  for libd in "$wl/sdk/lib/um" "$wl/sdk/lib/ucrt" "$wl/crt/lib"; do
+    [ -d "$libd" ] || continue
+    for f in "$libd"/*.lib; do
+      [ -f "$f" ] || continue
+      base=$(basename "$f" .lib)
+      for variant in "$(echo "$base" | tr 'A-Z' 'a-z')" \
+                     "$(echo "$base" | tr 'a-z' 'A-Z')" \
+                     "$(echo "${base:0:1}" | tr 'a-z' 'A-Z')$(echo "${base:1}" | tr 'A-Z' 'a-z')"; do
+        [ "$variant" = "$base" ] && continue
+        dst="$libd/$variant.lib"
+        [ -e "$dst" ] || ln -s "$(basename "$f")" "$dst" 2>/dev/null || true
+      done
+    done
+  done
+  log "WebKitLibraries/windows: case-variant lib symlinks created (Winmm/DbgHelp/etc)"
+
   # clang_rt.builtins-x86_64.lib: OptionsMSVC looks for it next to clang-cl
   # or in WebKitLibraries/windows. The Linux LLVM tarball carries no
   # windows builtins — pull the one file out of the Windows LLVM archive
