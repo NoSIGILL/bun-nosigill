@@ -122,6 +122,55 @@ stage_webkit() {
   else
     die "WebKit checkout holds an unrecognized state — delete the webkit cache"
   fi
+
+  # WebKit's own win-cross support (OptionsMSVC.cmake) checks for a
+  # WebKitLibraries/windows sysroot in the OLD xwin splat layout
+  # (sdk/include/{um,ucrt}, crt/include, sdk/lib/...). Reuse the /opt/xwin
+  # splat via symlinks; include/ and lib/ are lowercased in the new layout.
+  local wl="$WORK/webkit/WebKitLibraries/windows"
+  local sdk xwin_sdk msvc ver
+  if [ ! -e "$wl/sdk/include/um/windows.h" ]; then
+    log "WebKitLibraries/windows: link the xwin splat (old-layout compat)"
+    mkdir -p "$wl/sdk/include" "$wl/sdk/lib" "$wl/crt/include" "$wl/crt/lib"
+    sdk="$XWIN_DIR/Windows Kits/10"
+    xwin_sdk="$sdk"
+    # include dirs: old names um/ucrt/shared/winrt == new subdirs
+    for d in um ucrt shared winrt; do
+      src_dir=$(ls -d "$sdk"/[Ii]nclude/*/ "$d" 2>/dev/null | head -1 || true)
+      [ -n "$src_dir" ] && ln -sfn "$src_dir" "$wl/sdk/include/$d"
+    done
+    # lib dirs
+    for d in um ucrt; do
+      src_dir=$(ls -d "$sdk"/[Ll]ib/*/ "$d"/x64 2>/dev/null | head -1 || true)
+      [ -n "$src_dir" ] && ln -sfn "$src_dir" "$wl/sdk/lib/$d"
+    done
+    # crt (VC/Tools/MSVC/<ver>) - include + lib/x64
+    msvc=$(ls -d "$XWIN_DIR"/VC/Tools/MSVC/*/ 2>/dev/null | head -1)
+    if [ -n "$msvc" ]; then
+      ln -sfn "${msvc%/}/include" "$wl/crt/include"
+      ln -sfn "${msvc%/}/lib" "$wl/crt/lib"
+    fi
+  fi
+  # the new-layout splat uses 'windows.h' but OptionsMSVC checks
+  # sdk/include/um/windows.h — already linked above; verify the marker
+  if [ -e "$wl/sdk/include/um/windows.h" ]; then
+    log "WebKitLibraries/windows OK"
+  else
+    die "WebKitLibraries/windows could not be assembled from the xwin splat"
+  fi
+
+  # clang_rt.builtins-x86_64.lib: OptionsMSVC looks for it next to clang-cl
+  # or in WebKitLibraries/windows. Copy from the LLVM install (any version).
+  local crt_lib="$wl/clang_rt.builtins-x86_64.lib"
+  if [ ! -f "$crt_lib" ]; then
+    found_rt=$(find /opt/llvm /usr/lib/llvm* -name "clang_rt.builtins-x86_64.lib" 2>/dev/null | head -1 || true)
+    if [ -n "$found_rt" ]; then
+      cp -f "$found_rt" "$crt_lib"
+      log "clang_rt.builtins-x86_64.lib staged from $found_rt"
+    else
+      log "WARN: clang_rt.builtins-x86_64.lib not found — OptionsMSVC may fail"
+    fi
+  fi
   df_h
 }
 
