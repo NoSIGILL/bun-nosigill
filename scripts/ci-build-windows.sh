@@ -150,8 +150,8 @@ stage_webkit() {
     done
     local msvcs=("$XWIN_DIR"/VC/Tools/MSVC/*/)
     if [ -n "${msvcs[0]:-}" ]; then
-      ln -sfn "${msvcs[0]:%/}/include" "$wl/crt/include"
-      ln -sfn "${msvcs[0]:%/}/lib" "$wl/crt/lib"
+      ln -sfn "${msvcs[0]%/}/include" "$wl/crt/include"
+      ln -sfn "${msvcs[0]%/}/lib" "$wl/crt/lib"
     fi
     shopt -u nullglob
   fi
