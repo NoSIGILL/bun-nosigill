@@ -164,10 +164,41 @@ stage_webkit() {
   fi
 
   # clang_rt.builtins-x86_64.lib: OptionsMSVC looks for it next to clang-cl
-  # or in WebKitLibraries/windows. Copy from the LLVM install (any version).
+  # or in WebKitLibraries/windows. The Linux LLVM tarball carries no
+  # windows builtins — pull the one file out of the Windows LLVM archive
+  # (cached in the xwin dir; ~500MB once, reused across runs).
   local crt_lib="$wl/clang_rt.builtins-x86_64.lib"
   if [ ! -f "$crt_lib" ]; then
+    local wllvm="$XWIN_DIR/llvm-win.tar.xz"
+    if [ ! -s "$wllvm" ]; then
+      log "download the Windows LLVM archive (for clang_rt builtins)"
+      curl -sL -m 900 -o "$wllvm" \
+        "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.0/clang%2bllvm-20.1.0-x86_64-pc-windows-msvc.tar.xz" \
+        || true
+    fi
+    if [ -s "$wllvm" ]; then
+      local member
+      member=$(tar -tJf "$wllvm" 2>/dev/null | grep -E "clang_rt\.builtins-x86_64\.lib$" | head -1 || true)
+      if [ -n "$member" ]; then
+        tar -xJf "$wllvm" -O "$member" > "$crt_lib" 2>/dev/null || true
+        log "clang_rt.builtins-x86_64.lib extracted from the Windows LLVM archive"
+      fi
+    fi
+  fi
+  if [ ! -f "$crt_lib" ]; then
+    # clang resource dir layout: <prefix>/lib/clang/<ver>/lib/{windows,x86_64-pc-windows-msvc}/
+    # and LLVM 16+ also ships the .a spelling; search all spellings
     found_rt=$(find /opt/llvm /usr/lib/llvm* -name "clang_rt.builtins-x86_64.lib" 2>/dev/null | head -1 || true)
+    if [ -z "$found_rt" ]; then
+      found_rt=$(find /opt/llvm /usr/lib/llvm* -path "*lib/clang*" -name "clang_rt.builtins*.a" 2>/dev/null | grep -i "windows\|x86_64-pc" | head -1 || true)
+      if [ -n "$found_rt" ]; then
+        # lld-link needs a .lib-named import/archive: a copy with the .lib
+        # extension works (llvm-lib archive format is the same)
+        cp -f "$found_rt" "$crt_lib"
+        log "clang_rt staged from archive: $found_rt"
+        found_rt=""
+      fi
+    fi
     if [ -n "$found_rt" ]; then
       cp -f "$found_rt" "$crt_lib"
       log "clang_rt.builtins-x86_64.lib staged from $found_rt"
