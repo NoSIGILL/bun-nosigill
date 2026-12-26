@@ -1617,3 +1617,18 @@ adler32_ssse3
 chunkmemset_safe_ssse3
 crc32_chorba_sse41
 inflate_fast_ssse3
+
+# bun 1.4.4 run 51911810329 (10 syms / 58 insns): zlib-ng + libjpeg-turbo
+# kernels under their POST-LINK names — the earlier part-2 append listed the
+# *_ssse3/*_sse42 source-suffix spellings, but the linker kept the base names
+# for these ten; all CPUID-dispatched (zlib-ng dispatch.c, libjpeg jsimd).
+_ZNK7simdutf8westmere14implementation13count_utf16beEPKDsm
+chunkmemset_avx512
+chunkmemset_safe_avx2
+crc32_fold_pclmulqdq
+crc32_fold_pclmulqdq_copy
+crc32_fold_pclmulqdq_final
+crc32_pclmulqdq
+crc32_x86_pclmulqdq
+inflate_fast_avx2
+jsimd_convsamp_avx2
