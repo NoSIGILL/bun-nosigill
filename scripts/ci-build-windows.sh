@@ -129,7 +129,10 @@ stage_webkit() {
   # splat via symlinks; include/ and lib/ are lowercased in the new layout.
   local wl="$WORK/webkit/WebKitLibraries/windows"
   local sdk xwin_sdk msvc ver
-  if [ ! -e "$wl/sdk/include/um/windows.h" ]; then
+  # re-run the assembly when the include marker OR the lib layout is missing:
+  # attempt-34/35 cached $WORK trees hold sdk/lib/<d> as a symlink straight to
+  # the splat x64 dir (arch level collapsed — the -libpath: dirs dead)
+  if [ ! -e "$wl/sdk/include/um/windows.h" ] || [ ! -e "$wl/sdk/lib/um/x64/winmm.lib" ]; then
     log "WebKitLibraries/windows: link the xwin splat (old-layout compat)"
     mkdir -p "$wl/sdk/include" "$wl/sdk/lib" "$wl/crt/include" "$wl/crt/lib"
     sdk="$XWIN_DIR/Windows Kits/10"
@@ -143,15 +146,29 @@ stage_webkit() {
         [ -d "$cand" ] && ln -sfn "$cand" "$wl/sdk/include/$d" && break
       done
     done
+    # lib dirs must be REAL arch dirs (sdk/lib/<d>/x64), not symlinks that
+    # collapse the arch level (attempt-35): per-file .lib symlinks keep the
+    # -libpath: dirs alive and the case variants inside $wl (no /opt/xwin
+    # writes). rm -rf first: a cached tree may hold the old collapsed symlink
+    # (rm -rf on a symlink removes only the link, never the splat target).
     for d in um ucrt; do
+      rm -rf "$wl/sdk/lib/$d"
+      mkdir -p "$wl/sdk/lib/$d/x64"
       for cand in "$sdk"/lib/*/"$d"/x64 "$sdk"/Lib/*/"$d"/x64; do
-        [ -d "$cand" ] && ln -sfn "$cand" "$wl/sdk/lib/$d" && break
+        if [ -d "$cand" ]; then
+          ln -sfn "$cand"/*.lib "$wl/sdk/lib/$d/x64/" 2>/dev/null || true
+          break
+        fi
       done
+      [ -e "$wl/sdk/lib/$d/x64/winmm.lib" ] || [ -e "$wl/sdk/lib/$d/x64/ucrt.lib" ] \
+        || die "no libs linked into $wl/sdk/lib/$d/x64"
     done
     local msvcs=("$XWIN_DIR"/VC/Tools/MSVC/*/)
     if [ -n "${msvcs[0]:-}" ]; then
       ln -sfn "${msvcs[0]%/}/include" "$wl/crt/include"
-      ln -sfn "${msvcs[0]%/}/lib" "$wl/crt/lib"
+      rm -rf "$wl/crt/lib"
+      mkdir -p "$wl/crt/lib/x64"
+      ln -sfn "${msvcs[0]%/}/lib/x64"/*.lib "$wl/crt/lib/x64/" 2>/dev/null || true
     fi
     shopt -u nullglob
   fi
