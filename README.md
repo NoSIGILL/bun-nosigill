@@ -17,6 +17,11 @@ Bun для процессоров без SSE4.2/AVX. Официальные сб
 
 ## Файлы (Releases)
 
+Две линейки: **bun-v1.5.0-nosigill.2** (актуальная) и **bun-v1.4.4-nosigill.1**
+(для зависимых сборок, например kilo v7.11.3; патч-сет \`patches/1.4.4/\` —
+SPNG_SSE, двухстадийная кросс-ICU, WebKit без LTO на windows, staged ICU в
+линке bun.exe).
+
 | Файл | Что это |
 | --- | --- |
 | `bun-<версия>-nosigill-linux-x64-sse2.tar.gz` | Linux x64 (glibc): `bun`, `bunx` |
