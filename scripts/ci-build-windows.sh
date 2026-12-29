@@ -193,9 +193,25 @@ stage_webkit() {
       for f in "$arch_dir"/*.lib; do
         [ -f "$f" ] || continue
         base=$(basename "$f" .lib)
+        # multi-capital Win32 names the link lines request (the same
+        # CAMELCASE_LIBS table as WebKit's check-win-cross-build-deps
+        # create_lib_symlinks_for_case_sensitivity): dbghelp → DbgHelp etc.
+        # The generic lower/UPPER/Capitalize variants miss the second
+        # capital (DbgHelp ≠ Dbghelp — attempt-36 died on it)
+        case "$base" in
+          dbghelp)       extra="DbgHelp" ;;
+          windowscodecs) extra="WindowsCodecs" ;;
+          d2d1)          extra="D2d1" ;;
+          dwrite)        extra="Dwrite DWrite" ;;
+          iphlpapi)      extra="Iphlpapi" ;;
+          shlwapi)       extra="Shlwapi" ;;
+          *)             extra="" ;;
+        esac
         for variant in "$(echo "$base" | tr 'A-Z' 'a-z')" \
                        "$(echo "$base" | tr 'a-z' 'A-Z')" \
-                       "$(echo "${base:0:1}" | tr 'a-z' 'A-Z')$(echo "${base:1}" | tr 'A-Z' 'a-z')"; do
+                       "$(echo "${base:0:1}" | tr 'a-z' 'A-Z')$(echo "${base:1}" | tr 'A-Z' 'a-z')" \
+                       $extra; do
+          [ -n "$variant" ] || continue
           [ "$variant" = "$base" ] && continue
           dst="$arch_dir/$variant.lib"
           [ -e "$dst" ] || ln -s "$(basename "$f")" "$dst" 2>/dev/null || true
