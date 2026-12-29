@@ -1632,3 +1632,15 @@ crc32_pclmulqdq
 crc32_x86_pclmulqdq
 inflate_fast_avx2
 jsimd_convsamp_avx2
+
+# zstd's hand-written AMD64 HUF decompression loops (decompress/
+# huf_decompress_amd64.S): the _fast_asm_loop bodies contain the BMI2
+# variant's bzhi/mulx/pdep sequences. zstd selects the asm algorithm at
+# RUNTIME — HUF_selectDecoder/... checks bmi2 via ZSTD_cpuid() before
+# calling the asm (ZSTD_HUF_DECODE_BMI2 gating in decompress/huf_decompress.c);
+# without BMI2 the C fast-loop path runs, so on pre-BMI2 CPUs (anything
+# pre-Haswell) the asm bodies never execute. Same runtime-gate category as
+# the simdutf/memchr families above. Caught by the 1.4.4 verify capstone
+# gate (72 insns: 48 in 4X1, 24 in 4X2).
+_HUF_decompress4X1_usingDTable_internal_fast_asm_loop
+_HUF_decompress4X2_usingDTable_internal_fast_asm_loop
