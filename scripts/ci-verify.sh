@@ -227,17 +227,26 @@ log "windows asset: $WIN_ASSET ($(du -h "$WORK/$WIN_ASSET" | cut -f1))"
   echo "- Smoke-тест Windows-бинаря на живом windows-раннере: \`bun.exe --version\` + eval + запуск скрипта — прошли."
 } > "$WORK/notes.md"
 
-gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+# create || edit+clobber: on a re-verification of the same tag the release
+# already exists — refresh its notes and assets instead of dying
+if gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
   --title "Bun $VER — NoSIGILL (x86-64, SSE2 floor)" \
-  --notes-file "$WORK/notes.md" \
-  "$WORK/$ASSET" \
-  "$WORK/$ASSET.sha256" \
-  "$WORK/$WIN_ASSET" \
-  "$WORK/$WIN_ASSET.sha256" \
-  "$WORK/isa-scan-pe.txt" \
-  "$WORK/isa-report.json" \
-  "$WORK/verify-baseline.log" \
-  "$WORK/check-isa.log" \
-  "$PATCH_DIR/0001-x86-64-sse2-floor.patch"
+  --notes-file "$WORK/notes.md"; then
+  ASSETS=("$WORK/$ASSET" "$WORK/$ASSET.sha256" "$WORK/$WIN_ASSET" \
+    "$WORK/$WIN_ASSET.sha256" "$WORK/isa-scan-pe.txt" "$WORK/isa-report.json" \
+    "$WORK/verify-baseline.log" "$WORK/check-isa.log" \
+    "$PATCH_DIR/0001-x86-64-sse2-floor.patch")
+  gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+else
+  gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+    --title "Bun $VER — NoSIGILL (x86-64, SSE2 floor)" \
+    --notes-file "$WORK/notes.md"
+  gh release upload "$RELEASE_TAG" \
+    "$WORK/$ASSET" "$WORK/$ASSET.sha256" "$WORK/$WIN_ASSET" \
+    "$WORK/$WIN_ASSET.sha256" "$WORK/isa-scan-pe.txt" "$WORK/isa-report.json" \
+    "$WORK/verify-baseline.log" "$WORK/check-isa.log" \
+    "$PATCH_DIR/0001-x86-64-sse2-floor.patch" \
+    --repo "$GITHUB_REPOSITORY" --clobber
+fi
 
 log "release $RELEASE_TAG published"
