@@ -184,6 +184,7 @@ stage_source() {
   if [ "$patchdir" = "$REPO/patches/1.4.4" ]; then
     git apply "$patchdir/0006-libspng-sse2.patch"
     git apply "$patchdir/0007-webkit-deps-no-lto-on-windows.patch"
+    git apply "$patchdir/0008-webkit-deps-win-icu-libs-in-link.patch"
   fi
   git log -1 --format='bun %H' | tee "$WORK/bun-commit.txt"
 
