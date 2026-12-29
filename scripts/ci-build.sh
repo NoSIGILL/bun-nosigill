@@ -323,6 +323,13 @@ stage_build() {
   log "build bun (profile=$profile, x86-64 SSE2 floor)"
   df_h
   set +e
+  # bun's config stamps the revision from CI env (BUILDKITE_COMMIT ??
+  # GITHUB_SHA ?? GIT_SHA) — in our CI GITHUB_SHA is THIS repo's HEAD, so
+  # the binary would report our commit (1.4.4+77ac98fe3) instead of the
+  # oven-sh/bun pin its ABI is built from. Unset the CI shas and hand the
+  # bun checkout's own HEAD (the release tag commit) via GIT_SHA.
+  unset BUILDKITE_COMMIT GITHUB_SHA
+  export GIT_SHA="$(git -C "$WORK/bun" rev-parse HEAD)"
   bun scripts/build.ts --profile="$profile" --baseline=on --canary=off \
     --build-dir="$out_dir" "${webkit_flag[@]}" \
     -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build.log" | tail -n 5

@@ -539,6 +539,13 @@ stage_build() {
   log "cross-build bun for windows-x64 (release, LOCAL WebKit at the SSE2 floor)"
   df_h
   set +e
+  # bun's config stamps the revision from CI env (BUILDKITE_COMMIT ??
+  # GITHUB_SHA ?? GIT_SHA) — in our CI GITHUB_SHA is THIS repo's HEAD, so
+  # the binary would report our commit (1.4.4+77ac98fe3) instead of the
+  # oven-sh/bun pin its ABI is built from. Unset the CI shas and hand the
+  # bun checkout's own HEAD (the release tag commit) via GIT_SHA.
+  unset BUILDKITE_COMMIT GITHUB_SHA
+  export GIT_SHA="$(git -C "$WORK/bun" rev-parse HEAD)"
   bun scripts/build.ts --profile=release --os=windows --arch=x64 \
     --baseline=on --canary=off --webkit=local --build-dir="$out_dir" \
     -j"${BUILD_JOBS:-4}" 2>&1 | tee "$WORK/build-win.log" | tail -n 5
