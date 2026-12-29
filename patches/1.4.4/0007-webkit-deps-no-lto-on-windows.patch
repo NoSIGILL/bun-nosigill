@@ -1,0 +1,18 @@
+diff --git a/scripts/build/deps/webkit.ts b/scripts/build/deps/webkit.ts
+index 4e2fd93d..1026ffb2 100644
+--- a/scripts/build/deps/webkit.ts
++++ b/scripts/build/deps/webkit.ts
+@@ -261,7 +261,12 @@ export const webkit: Dependency = {
+     // -fno-pic probe object fails R_X86_64_32S relocation, killing FindThreads.
+     if (cfg.unix && cfg.abi !== "android") optFlags.push("-fno-pic", "-fno-pie", "-no-pie");
+     if (cfg.hardened) optFlags.push(...hardeningFlags);
+-    if (cfg.lto) optFlags.push("-flto=thin");
++    // NoSIGILL (win-cross): skip LTO on windows — COFF/LTO materializes an
++    // undefined WTFTimer__* weak extern as a per-module null stub, and
++    // lld-link then reports duplicate symbols at the jsc.exe link
++    // (RunLoop.h's inline TimerBase methods reference them from several WTF
++    // TUs). ELF keeps the LTO path — weak undefs resolve to null there.
++    if (cfg.lto && !cfg.windows) optFlags.push("-flto=thin");
+     if (cfg.pgoGenerate) optFlags.push(`-fprofile-generate=${cfg.pgoGenerate}`);
+     if (cfg.pgoUse) {
+       optFlags.push(
