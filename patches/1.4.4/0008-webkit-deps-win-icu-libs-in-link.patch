@@ -1,0 +1,17 @@
+--- a/scripts/build/deps/webkit.ts
++++ b/scripts/build/deps/webkit.ts
+@@ -517,6 +517,14 @@
+     // Posix uses system ICU (linked via -licu* in bun.ts). Android has no
+     // system ICU — link the static cross-built libs from BUN_ANDROID_ICU_ROOT.
+     const libs = [...coreLibs(cfg), bmallocLib(cfg)];
++    // NoSIGILL (0008): NOSIGILL_ICU_STAGED=1 skips the ICU preBuild, and
++    // with it source.ts's preBuild.outputs -> libs append — the staged ICU
++    // libs vanished from the bun.exe link (undefined ubrk_*_78,
++    // ureldatefmt_*_78, ...). List them here: icuDir holds the two-stage
++    // cross-built ICU staged by ci-build-windows.sh (0005b).
++    if (cfg.windows && process.env.NOSIGILL_ICU_STAGED === "1") {
++      libs.push(...localIcuLibs(cfg));
++    }
+     // NoSIGILL (0005d): linux local - link the static ICU from BUN_ICU_ROOT
+     // (upstream's -licu* against system ICU does not resolve here)
+     if (!cfg.windows && cfg.abi !== "android" && process.env.BUN_ICU_ROOT) {
