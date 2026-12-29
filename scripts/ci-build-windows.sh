@@ -458,9 +458,15 @@ stage_icu_win() {
     # the data via udata_setCommonData; only the Rust crate hard-references
     # the symbol). Upstream sidesteps pkgdata too — WebKit's
     # icu/compress-data.ts re-embeds the package via .incbin. Do the same with
-    # OUR cross-built package (raw items, no zstd: the reader's zstd path is
-    # magic-gated), plus the suffixed alias, harmless if unreferenced.
+    # OUR cross-built package, ZSTD-COMPRESSED (the udata-decompress-hook
+    # patch in the staged ICU build decompresses a zstd-framed blob at
+    # runtime; the official npm prebuilt relies on exactly this). The raw
+    # framing we shipped before bloated bun.exe's .rdata by ~20 MB, pushing
+    # the template past the npm donor's length and breaking the kilo
+    # cross-compile transplant. Plus the suffixed alias, harmless if
+    # unreferenced.
     local sicudt dat stem
+    command -v zstd >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1 || true; apt-get install -y -qq --no-install-recommends zstd >/dev/null; }
     dat=$(find "$build/data" -name 'icudt*.dat' -size +5M 2>/dev/null | head -1 || true)
     if [ -n "$dat" ]; then
       log "packaged ICU data: $dat ($(du -h "$dat" | cut -f1))"
@@ -468,12 +474,14 @@ stage_icu_win() {
       export PATH="/opt/llvm/bin:$PATH"
       command -v clang >/dev/null 2>&1 || die "clang not found for the data object"
       command -v llvm-ar >/dev/null 2>&1 || die "llvm-ar not found for the data archive"
+      zstd -q -19 -T0 "$dat" -o "$dat.zst" || die "icudt zstd compression failed"
+      log "icudt zstd-compressed: $(du -h "$dat.zst" | cut -f1) (raw $(du -h "$dat" | cut -f1))"
       { echo '.section .rdata'
         echo '.balign 16'
         echo ".global ${stem%l}_dat"
         echo "${stem%l}_dat:"
         echo "${stem}_dat:"
-        echo ".incbin \"$dat\""
+        echo ".incbin \"$dat.zst\""
       } > "$src/icudt.S"
       clang --target=x86_64-pc-windows-msvc -c "$src/icudt.S" -o "$src/icudt79_dat.o" \
         || die "icudt data object assembly failed"
