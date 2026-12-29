@@ -96,12 +96,21 @@ chmod +x /tmp/shim-bin/buildkite-agent
 export PATH="/tmp/shim-bin:$PATH"
 
 log "1/3 — Bun's verification harness (static scan + emulated runs)"
-# --binary: symbol-rich twin for the static scan; --runtime-binary: the
-# stripped shipping binary for the emulated phase (qemu's loader fails on
-# the huge unstripped twin).
-bun scripts/verify-baseline.ts \
-  --binary "$PROF" --runtime-binary "$BIN" --arch x64 \
-  --emulator "$(command -v qemu-x86_64)" \
+# --runtime-binary (the stripped shipping binary for the emulated phase —
+# qemu's loader fails on the huge unstripped twin) was added in 1.5.0's
+# harness; the 1.4.4 harness parses with strict:true and REJECTS unknown
+# flags, and its single --binary serves both the static scan (needs the
+# symbol-rich PROF twin) and the emulated phase (which chokes on PROF under
+# qemu). On 1.5.0+ pass both; on 1.4.4 scan PROF with --skip-emulation —
+# the runtime proof is the 0/3 qemu matrix above (BIN and PROF across
+# max / Nehalem / qemu64,-sse3,+cx16).
+VBASE_ARGS=(--binary "$PROF" --arch x64 --emulator "$(command -v qemu-x86_64)")
+if grep -q "runtime-binary" "$WORK/bun/scripts/verify-baseline.ts"; then
+  VBASE_ARGS+=(--runtime-binary "$BIN")
+else
+  VBASE_ARGS+=(--skip-emulation)
+fi
+bun scripts/verify-baseline.ts "${VBASE_ARGS[@]}" \
   2>&1 | tee "$WORK/verify-baseline.log"
 
 log "2/3 — independent capstone scanner (tools/check_isa.py)"
